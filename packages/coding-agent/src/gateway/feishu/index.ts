@@ -1,0 +1,219 @@
+/**
+ * Feishu gateway: long-connection event subscription that forwards chat messages
+ * to a pi agent session and sends the reply back. The callback returns at once;
+ * agent work runs in the background queue so Feishu's 3-second ack window is met.
+ */
+
+import { join } from "node:path";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import * as Lark from "@larksuiteoapi/node-sdk";
+import { CONFIG_DIR_NAME } from "../../config.ts";
+import { ModelRuntime } from "../../core/model-runtime.ts";
+import { detectSupportedImageMimeType } from "../../utils/mime.ts";
+import { ApprovalRegistry } from "./approval.ts";
+import { parseApprovalReply } from "./approval-reply.ts";
+import { FeishuAgentBridge } from "./bridge.ts";
+import type { FeishuGatewayConfig } from "./config.ts";
+import { acquireGatewayLock } from "./lock.ts";
+import { chunkText, extractImageKey, extractTextContent, normalizeForCompare } from "./messages.ts";
+import { SeenMessageIds } from "./seen.ts";
+
+/** The event body the SDK hands the handler for `im.message.receive_v1`. */
+type FeishuMessageEvent = Parameters<NonNullable<Lark.EventHandles["im.message.receive_v1"]>>[0];
+
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/** Download an image message and turn it into an `ImageContent` for the model. */
+async function downloadImage(client: Lark.Client, messageId: string, fileKey: string): Promise<ImageContent> {
+	const resource = await client.im.messageResource.get({
+		params: { type: "image" },
+		path: { message_id: messageId, file_key: fileKey },
+	});
+	const buffer = await new Promise<Buffer>((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		let size = 0;
+		const stream = resource.getReadableStream();
+		stream.on("data", (chunk: Buffer) => {
+			size += chunk.length;
+			if (size > MAX_IMAGE_BYTES) {
+				stream.destroy(new Error("图片超过 20MB，未处理"));
+				return;
+			}
+			chunks.push(chunk);
+		});
+		stream.on("end", () => resolve(Buffer.concat(chunks)));
+		stream.on("error", reject);
+	});
+	const mimeType = detectSupportedImageMimeType(buffer);
+	if (!mimeType) throw new Error("不支持的图片格式（支持 jpeg/png/gif/webp/bmp）");
+	return { type: "image", data: buffer.toString("base64"), mimeType };
+}
+
+export interface RunningFeishuGateway {
+	stop(): Promise<void>;
+}
+
+/** Start the gateway. Resolves once the long connection is starting. */
+export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<RunningFeishuGateway> {
+	process.chdir(config.cwd);
+
+	const gatewayDir = join(config.cwd, CONFIG_DIR_NAME, "gateway");
+	const lock = acquireGatewayLock(join(gatewayDir, "feishu.lock"));
+	if (!lock) {
+		throw new Error("已有飞书网关实例在运行（.pi/gateway/feishu.lock）。先停止另一个实例。");
+	}
+	const seen = new SeenMessageIds(join(gatewayDir, "feishu-seen.json"));
+
+	const client = new Lark.Client({
+		appId: config.appId,
+		appSecret: config.appSecret,
+		appType: Lark.AppType.SelfBuild,
+		domain: Lark.Domain.Feishu,
+	});
+
+	// Recent outgoing texts per chat, used to drop self-echo: if the app's own
+	// messages come back through the event subscription, the agent would answer itself.
+	const recentOut = new Map<string, Array<{ text: string; at: number }>>();
+	const SELF_ECHO_WINDOW_MS = 20_000;
+
+	const sendText = async (chatId: string, text: string): Promise<void> => {
+		const parts = chunkText(text);
+		console.log(`[${new Date().toISOString()}] out chat=${chatId} chars=${text.length} chunks=${parts.length}`);
+		const history = recentOut.get(chatId) ?? [];
+		history.push({ text: normalizeForCompare(text), at: Date.now() });
+		while (history.length > 5) history.shift();
+		recentOut.set(chatId, history);
+		for (const part of parts) {
+			const response = await client.im.message.create({
+				params: { receive_id_type: "chat_id" },
+				data: { receive_id: chatId, msg_type: "text", content: JSON.stringify({ text: part }) },
+			});
+			if (response.code !== 0) {
+				console.error(`发送飞书消息失败 chat=${chatId} code=${response.code} msg=${response.msg}`);
+			}
+		}
+	};
+
+	const isSelfEcho = (chatId: string, text: string): boolean => {
+		const normalized = normalizeForCompare(text);
+		if (!normalized) return false;
+		const now = Date.now();
+		return (recentOut.get(chatId) ?? []).some(
+			(entry) => now - entry.at <= SELF_ECHO_WINDOW_MS && entry.text === normalized,
+		);
+	};
+
+	const modelRuntime = await ModelRuntime.create({});
+	const approvals = new ApprovalRegistry(config.approvalTimeoutMs);
+	const bridge = new FeishuAgentBridge(config, approvals, modelRuntime, sendText);
+
+	const handleEvent = async (event: FeishuMessageEvent): Promise<void> => {
+		const message = event.message;
+		if (!message?.chat_id || !message.message_id) return;
+
+		const text = extractTextContent(message.content ?? "", message.mentions ?? []);
+		const senderType = event.sender?.sender_type;
+		console.log(
+			`[${new Date().toISOString()}] in msg=${message.message_id} chat=${message.chat_id} type=${message.message_type} senderType=${senderType ?? "?"} sender=${event.sender?.sender_id?.open_id ?? "?"} text=${JSON.stringify(text.slice(0, 80))}`,
+		);
+
+		if (!seen.claim(message.message_id)) {
+			console.log(`[${new Date().toISOString()}] skip duplicate msg=${message.message_id}`);
+			return;
+		}
+
+		// Only real users drive the agent; app messages and echoes of our own replies are ignored.
+		if (senderType !== "user") return;
+		if (isSelfEcho(message.chat_id, text)) {
+			console.log(`[${new Date().toISOString()}] skip self-echo msg=${message.message_id}`);
+			return;
+		}
+		const openId = event.sender?.sender_id?.open_id;
+		if (!openId || !config.allowedOpenIds.has(openId)) {
+			void sendText(
+				message.chat_id,
+				`未授权：你的 open_id 是 ${openId ?? "(未知)"}。把它加入 .env 的 FEISHU_ALLOWED_OPEN_IDS 后重启网关。`,
+			).catch(() => {});
+			return;
+		}
+
+		if (approvals.has(message.chat_id)) {
+			const reply = parseApprovalReply(text);
+			if (reply.kind === "allow-all") {
+				bridge.allowAll(message.chat_id);
+				bridge.settleApproval(message.chat_id, true);
+				void sendText(message.chat_id, "本次运行不再确认任何工具。").catch(() => {});
+				return;
+			}
+			if (reply.kind === "allow-one") {
+				const tool = approvals.pendingTool(message.chat_id);
+				if (tool) bridge.allowTool(message.chat_id, tool);
+				bridge.settleApproval(message.chat_id, true);
+				void sendText(message.chat_id, `本次运行不再确认 ${tool ?? "该工具"}。`).catch(() => {});
+				return;
+			}
+			if (reply.kind === "confirm") {
+				bridge.settleApproval(message.chat_id, true);
+				void sendText(message.chat_id, "已确认，继续执行。").catch(() => {});
+				return;
+			}
+			if (reply.kind === "deny") {
+				bridge.settleApproval(message.chat_id, false);
+				void sendText(message.chat_id, "已取消。").catch(() => {});
+				return;
+			}
+		}
+
+		if (message.message_type === "image") {
+			const imageKey = extractImageKey(message.content ?? "");
+			if (!imageKey) {
+				void sendText(message.chat_id, "图片消息缺少 image_key，无法下载。").catch(() => {});
+				return;
+			}
+			bridge.submit(message.chat_id, async () => ({
+				text: "请看这张图片。",
+				images: [await downloadImage(client, message.message_id, imageKey)],
+			}));
+			return;
+		}
+
+		if (message.message_type !== "text") {
+			void sendText(message.chat_id, "目前只支持文本或图片消息。").catch(() => {});
+			return;
+		}
+		if (!text) return;
+		bridge.submit(message.chat_id, async () => ({ text }));
+	};
+
+	const dispatcher = new Lark.EventDispatcher({}).register({
+		"im.message.receive_v1": async (data) => {
+			handleEvent(data).catch((error: unknown) => {
+				console.error("处理飞书消息失败:", error);
+			});
+		},
+	});
+
+	const wsClient = new Lark.WSClient({
+		appId: config.appId,
+		appSecret: config.appSecret,
+		loggerLevel: Lark.LoggerLevel.info,
+		onError: (error) => console.error("飞书长连接错误:", error),
+	});
+	wsClient.start({ eventDispatcher: dispatcher }).catch((error: unknown) => {
+		console.error("飞书长连接启动失败:", error);
+		// Exit so the scheduled task restarts the gateway; a process that stays
+		// alive but disconnected would never receive messages.
+		process.exit(1);
+	});
+
+	let stopped = false;
+	return {
+		async stop(): Promise<void> {
+			if (stopped) return;
+			stopped = true;
+			wsClient.close({ force: true });
+			await bridge.dispose();
+			lock.release();
+		},
+	};
+}
