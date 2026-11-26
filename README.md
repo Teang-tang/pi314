@@ -1,0 +1,145 @@
+# pi314
+
+个人 agent 运行时：一个可编程的**编码代理（coding agent）** + **飞书个人助手**。从零实现了 agent loop、工具调用、上下文压缩、三层记忆、MCP 客户端与终端 UI，不依赖 LangChain / LangGraph。
+
+> **出处声明**：本项目基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT License）深度重构与二次开发。重构重点为：规范化的 git 提交历史（按依赖顺序逐模块提交）、核心模块单元测试、Agent 评测 harness、架构文档，以及飞书网关的梳理与工程化。
+
+---
+
+## 定位
+
+它回答一个问题：**一个 agent 为什么能自主完成多步任务，而不是单次问答？**
+
+答案是 Harness——模型决定"能不能"，Harness 决定"是否可用、可控、可审计"。本项目实现的是一个完整的 Harness：
+
+- **Agent Loop**：规划 → 工具调用 → 观察 → 修正的循环，含 steering/follow-up 队列与循环守卫
+- **工具调用**：schema 声明 → 参数校验 → 执行 → 结果/错误回填的完整生命周期
+- **上下文管理**：token 预算、cut-point 检测、split-turn 摘要、文件操作追踪
+- **记忆**：核心记忆（常驻）＋长期记忆（向量检索）＋情景记忆（会话归档）三层结构
+- **工具生态**：从零实现的 MCP 客户端 + 内置工具集 + Skills 系统
+- **网关**：飞书长连接网关，把 agent 变成"在 IM 里可用的个人助手"
+
+---
+
+## 架构总览
+
+> 下文表格中的 `@pi/*` 是 `@earendil-works/pi-*` 的简称。
+
+Monorepo，8 个 workspace 包，按依赖关系自底向上：
+
+```
+┌─────────────────────────────────────────────────┐
+│            @pi/coding-agent（CLI 主应用）          │
+│  工具集 · 会话 · 压缩 · 记忆 · Skills · 飞书网关 · TUI │
+├─────────────────────────────────────────────────┤
+│  @pi/agent   @pi/ai   @pi/mcp  @pi/codemode  @pi/tui │
+│  (agent loop)(模型层) (MCP客户端)(JS沙箱) (终端UI)    │
+├─────────────────────────────────────────────────┤
+│        @pi/schema（零依赖 JSON Schema 校验器）      │
+│        @pi/telemetry（可观测性基座）                │
+└─────────────────────────────────────────────────┘
+```
+
+| 包 | 职责 | 关键实现 |
+|---|---|---|
+| `@pi/schema` | JSON Schema 校验 | 零依赖，builder/compiler/validator，vendor 了 TypeBox 格式 |
+| `@pi/telemetry` | 指标/内存/渲染 | 可观测性基座 |
+| `@pi/ai` | 多 provider 模型层 | Anthropic/OpenAI/Google/Bedrock/Azure 等，模型目录生成管线 |
+| `@pi/mcp` | MCP 客户端 | 从零实现，stdio/streamable-http/pipe 传输，OAuth |
+| `@pi/agent` | agent 运行时 | agent loop、工具执行、steering/follow-up 队列 |
+| `@pi/tui` | 终端 UI 框架 | 布局引擎、markdown/latex 渲染、三平台原生剪贴板 |
+| `@pi/codemode` | 模型代码沙箱 | QuickJS/WASM 执行模型写出的 JS |
+| `@pi/coding-agent` | CLI 主应用 | 工具集、会话、上下文压缩、记忆、Skills、飞书网关 |
+
+---
+
+## 核心模块
+
+### Agent Loop（`packages/agent`）
+
+双层循环：外层处理 follow-up（agent 该停时的新消息），内层处理工具调用与 steering（运行中打断）。
+
+- 三个 hook 挂点：`prepareRequest` / `finishTurn` / `prepareNextTurn`
+- **截断保护**：模型输出命中 token 上限时，整批工具调用按错误回灌而非执行残缺参数
+- **工具状态 diff**：运行时可执行工具集与 transcript 声明集做差量，用 system message 通知模型
+- **幂等恢复**：`replay: "never" | "safe"` 标记，区分"可安全重放"与"效果未知"的工具
+- 并行/顺序执行、逐工具 `executionMode` 覆盖
+
+### 上下文压缩（`packages/coding-agent/src/core/compaction`）
+
+- token 估算优先用真实 usage，兜底 chars/4 启发式
+- **cut-point 检测**：绝不切断 tool result（必须跟随前置 tool call）
+- **split-turn**：切断落在 turn 中间时，生成独立 turn-prefix 摘要
+- 迭代摘要（合并 previous summary）与文件操作追踪（read/modified）
+
+### 三层记忆（`packages/coding-agent/src/core/memory`）
+
+- `core.md`：身份与固定偏好，每次注入
+- `long-term.jsonl`：跨会话事实/偏好/教训，追加写，损坏行自动跳过
+- 检索：关键词 → 条数超阈值自动切 embedding 语义召回，失败优雅降级
+- 事后 reflection 用 LLM 抽取可复用记忆，记忆本身以工具形式暴露给 agent（自我进化）
+
+### 飞书网关（`packages/coding-agent/src/gateway/feishu`）
+
+长连接模式，把 agent 暴露为飞书机器人：危险工具需在 IM 里回复"确认"才执行、图片处理（native/vlm/ocr 三档降级）、审批超时、会话锁。
+
+---
+
+## 安全边界（三问）
+
+| 问题 | 答案 |
+|---|---|
+| 命令在谁的权限下执行？ | 当前用户，本地直接执行（`spawn`） |
+| 是否需要审批？ | `beforeToolCall` hook + 项目信任（project trust）+ 飞书危险工具审批 |
+| 有无 OS 级隔离？ | bash 无沙箱；模型生成的 JS 走 `@pi/codemode` 的 QuickJS/WASM 隔离 |
+
+> 关键区分：**项目信任是信任标记，不是沙箱**。只有执行层隔离才是真边界。
+
+---
+
+## 快速开始
+
+```bash
+# 依赖：Node >= 22.19
+npm install
+
+# 首次构建（需要先 hydrate 模型数据）
+npm run hydrate:model-data
+
+# 交互式 TUI
+npm run dev
+
+# 飞书网关（需在 .env 配置 FEISHU_APP_ID/SECRET）
+npm run dev:feishu
+```
+
+## 工程规范
+
+```bash
+npm run check   # biome + 依赖 pin + TS 相对导入 + 入口图 + tsc --noEmit
+npm test        # 单测（各包 vitest + scripts 的 node:test）
+```
+
+---
+
+## 目录结构
+
+```
+packages/
+  schema/      # JSON Schema 校验器（零依赖）
+  telemetry/   # 可观测性基座
+  ai/          # 多 provider 模型层 + 模型目录
+  mcp/         # MCP 客户端（从零实现）
+  agent/       # agent 运行时核心（agent loop）
+  tui/         # 终端 UI 框架
+  codemode/    # QuickJS/WASM 沙箱
+  coding-agent/# CLI 主应用
+scripts/       # 构建 / 检查 / 测试脚本
+.pi/           # 运行时配置（mcp.json / skills / 飞书 server）
+```
+
+详细设计见 [docs/architecture.md](docs/architecture.md)。
+
+## 许可
+
+[MIT](LICENSE)。基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT）二次开发。
