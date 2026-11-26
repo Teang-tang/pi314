@@ -1,0 +1,30 @@
+{
+	"mcpServers": {
+		"feishu": {
+			"command": "node",
+			"args": [
+				".pi/mcp-servers/lark-mcp.mjs",
+				"-t",
+				"preset.doc.default,preset.base.default,preset.calendar.default,preset.task.default,preset.im.default"
+			],
+			"env": {
+				"FEISHU_APP_ID": "${FEISHU_APP_ID}",
+				"FEISHU_APP_SECRET": "${FEISHU_APP_SECRET}"
+			},
+			"exposure": "deferred",
+			"description": "飞书：云文档、多维表格、日历、任务、消息"
+		},
+		"playwright": {
+			"command": "npx",
+			"args": ["-y", "@playwright/mcp@0.0.86", "--browser", "msedge", "--headless"],
+			"exposure": "deferred",
+			"description": "浏览器自动化：打开网页、点击、填表、截图"
+		},
+		"weather": {
+			"command": "npx",
+			"args": ["-y", "open-meteo-mcp@0.1.0"],
+			"exposure": "direct",
+			"description": "天气、空气质量、UV、历史天气（Open-Meteo，免费无 key）"
+		}
+	}
+}
