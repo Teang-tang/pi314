@@ -1,0 +1,54 @@
+{
+  "name": "pi-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "clean": "npm run clean --workspaces --if-present",
+    "dev": "node scripts/dev.mjs",
+    "dev:feishu": "node scripts/feishu-gateway.mjs",
+    "check:vision": "node scripts/check-vision.mjs",
+    "service:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/feishu-service.ps1 -Action install",
+    "service:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/feishu-service.ps1 -Action start",
+    "service:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/feishu-service.ps1 -Action stop",
+    "service:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/feishu-service.ps1 -Action status",
+    "service:uninstall": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/feishu-service.ps1 -Action uninstall",
+    "build": "cd packages/telemetry && npm run build && cd ../schema && npm run build && cd ../tui && npm run build && cd ../codemode && npm run build && cd ../mcp && npm run build && cd ../ai && npm run build && cd ../agent && npm run build && cd ../coding-agent && npm run build",
+    "build:offline": "cd packages/telemetry && npm run build && cd ../schema && npm run build && cd ../tui && npm run build && cd ../codemode && npm run build && cd ../mcp && npm run build && cd ../ai && npm run build:offline && cd ../agent && npm run build && cd ../coding-agent && npm run build",
+    "build:native:darwin": "npm --prefix packages/tui run build:native:darwin",
+    "build:native:linux": "npm --prefix packages/tui run build:native:linux",
+    "build:native:win32": "npm --prefix packages/tui run build:native:win32",
+    "check": "node scripts/biome-check.mjs --write && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && tsc --noEmit",
+    "check:browser-smoke": "node scripts/check-browser-smoke.mjs",
+    "check:pinned-deps": "node scripts/check-pinned-deps.mjs",
+    "check:runtime-deps": "node scripts/check-runtime-deps.mjs",
+    "check:package-install": "node scripts/check-package-install.mjs",
+    "check:ts-imports": "node scripts/check-ts-relative-imports.mjs",
+    "check:entry-graphs": "node scripts/check-entry-graphs.mjs",
+    "generate:models": "npm --prefix packages/ai run generate-models",
+    "hydrate:model-data": "npm --prefix packages/ai run hydrate-model-data",
+    "check:model-data": "npm --prefix packages/ai run check:model-data",
+    "profile:tui": "node scripts/profile-coding-agent-node.mjs --mode tui",
+    "profile:rpc": "node scripts/profile-coding-agent-node.mjs --mode rpc",
+    "test": "npm run test:scripts && npm run test --workspace packages --if-present",
+    "test:scripts": "node --test scripts/*.test.mjs scripts/*.test.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.3.5",
+    "@biomejs/wasm-nodejs": "2.3.5",
+    "@types/node": "22.19.19",
+    "esbuild": "0.28.2",
+    "pnpm": "11.15.1",
+    "typescript": "7.0.2",
+    "yaml": "2.9.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "version": "0.0.3",
+  "overrides": {
+    "protobufjs": "7.6.6"
+  }
+}
