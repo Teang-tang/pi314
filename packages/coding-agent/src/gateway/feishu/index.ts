@@ -10,8 +10,8 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
-import { ProactiveScheduler } from "../../core/proactive/scheduler.ts";
-import { type ProactiveJob, readJobs } from "../../core/proactive/store.ts";
+import { ProactiveScheduler } from "../../extensions/proactive/scheduler.ts";
+import { type ProactiveJob, readJobs } from "../../extensions/proactive/store.ts";
 import { detectSupportedImageMimeType } from "../../utils/mime.ts";
 import { ApprovalRegistry } from "./approval.ts";
 import { parseApprovalReply } from "./approval-reply.ts";
@@ -137,9 +137,15 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 		cwd: config.cwd,
 		defaultChatId: latestChatId,
 		loadJobs: () => readJobs(config.cwd),
-		run: (job: ProactiveJob, chatId: string): Promise<void> => {
-			bridge.submit(chatId, async () => ({ text: buildProactivePrompt(job) }));
-			return Promise.resolve();
+		run: async (job: ProactiveJob, chatId: string): Promise<void> => {
+			// workflow：确定性动作，直接发消息，零 LLM 调用。
+			if (job.mode === "workflow") {
+				await sendText(chatId, job.prompt);
+				return;
+			}
+			// agent：只有需要推理/读上下文时才进 agent loop，且用干净上下文，只回传结果。
+			const reply = await bridge.runIsolated(buildProactivePrompt(job), chatId);
+			await sendText(chatId, reply);
 		},
 		onError: (error, job) => {
 			console.error(`主动任务${job ? `「${job.name}」` : ""}执行失败:`, error);

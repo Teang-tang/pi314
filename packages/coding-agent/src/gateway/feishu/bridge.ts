@@ -139,6 +139,20 @@ export class FeishuAgentBridge {
 		});
 	}
 
+	/**
+	 * 用干净上下文执行一次任务（定时任务用）：不复用聊天历史，只返回最终文本。
+	 * 审批仍走真实 chatId，避免定时任务里的危险操作绕过确认。
+	 */
+	async runIsolated(prompt: string, approvalChatId: string): Promise<string> {
+		const session = await this.createSession(approvalChatId, { isolated: true });
+		try {
+			await session.prompt(prompt);
+			return extractAssistantText(session.messages) || "（没有产生文本回复）";
+		} finally {
+			session.dispose();
+		}
+	}
+
 	/** Set the pending approval for a chat. Returns false when none was pending. */
 	settleApproval(chatId: string, approved: boolean): boolean {
 		return this.approvals.settle(chatId, approved);
@@ -248,8 +262,9 @@ export class FeishuAgentBridge {
 		return session;
 	}
 
-	private async createSession(chatId: string): Promise<AgentSession> {
-		const mapped = this.index[chatId];
+	private async createSession(chatId: string, options: { isolated?: boolean } = {}): Promise<AgentSession> {
+		// isolated：定时任务用干净上下文，不复用聊天历史，避免把整段对话带进一次推送。
+		const mapped = options.isolated ? undefined : this.index[chatId];
 		const sessionManager =
 			mapped && existsSync(mapped)
 				? SessionManager.open(mapped, undefined, this.config.cwd)

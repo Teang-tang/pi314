@@ -12,11 +12,20 @@ import { CONFIG_DIR_NAME } from "../../config.ts";
 
 export type ProactiveSchedule = { kind: "cron"; cron: string } | { kind: "once"; at: string };
 
+/**
+ * 执行方式。定时任务多数是确定性动作，不该每次都跑 agent。
+ * - workflow：直接把 prompt 当作要发送的内容，零 LLM 调用，成本为 0、结果确定
+ * - agent：需要读上下文或推理时才用，在干净会话里执行，只把结果发回
+ */
+export type ProactiveMode = "workflow" | "agent";
+
 export interface ProactiveJob {
 	id: string;
 	name: string;
 	scene: string;
+	mode: ProactiveMode;
 	schedule: ProactiveSchedule;
+	/** workflow 模式下是消息正文；agent 模式下是给 agent 的任务指令。 */
 	prompt: string;
 	/** 目标会话；缺省时调度器使用最近的飞书会话。 */
 	chatId?: string;
@@ -42,7 +51,10 @@ function isSchedule(value: unknown): value is ProactiveSchedule {
 	return false;
 }
 
-function isJob(value: unknown): value is ProactiveJob {
+/** 磁盘上的任务：`mode` 是后加的字段，旧文件可能没有。 */
+type StoredJob = Omit<ProactiveJob, "mode"> & { mode?: unknown };
+
+function isJob(value: unknown): value is StoredJob {
 	if (typeof value !== "object" || value === null) return false;
 	const job = value as Record<string, unknown>;
 	return (
@@ -56,7 +68,7 @@ function isJob(value: unknown): value is ProactiveJob {
 	);
 }
 
-/** 读取全部任务；文件不存在返回空数组，格式错误抛错。 */
+/** 读取全部任务；文件不存在返回空数组，格式错误抛错。旧任务缺省为 workflow。 */
 export function readJobs(cwd = process.cwd()): ProactiveJob[] {
 	const file = proactiveFilePath(cwd);
 	if (!existsSync(file)) return [];
@@ -69,7 +81,7 @@ export function readJobs(cwd = process.cwd()): ProactiveJob[] {
 	}
 	const jobs = (parsed as Partial<ProactiveFile> | null)?.jobs;
 	if (!Array.isArray(jobs)) return [];
-	return jobs.filter(isJob);
+	return jobs.filter(isJob).map((job) => ({ ...job, mode: job.mode === "agent" ? "agent" : "workflow" }));
 }
 
 function writeJobs(jobs: ProactiveJob[], cwd = process.cwd()): void {
@@ -82,6 +94,7 @@ function writeJobs(jobs: ProactiveJob[], cwd = process.cwd()): void {
 export interface NewProactiveJob {
 	name: string;
 	scene: string;
+	mode?: ProactiveMode;
 	schedule: ProactiveSchedule;
 	prompt: string;
 	chatId?: string;
@@ -93,6 +106,7 @@ export function addJob(input: NewProactiveJob, cwd = process.cwd()): ProactiveJo
 		id: uuidv7(),
 		name: input.name,
 		scene: input.scene,
+		mode: input.mode ?? "workflow",
 		schedule: input.schedule,
 		prompt: input.prompt,
 		enabled: true,

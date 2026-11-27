@@ -43,7 +43,7 @@
 3. 任务写入 `.pi/proactive.json`，网关里的 `ProactiveScheduler` 每 30 秒检查一次
 4. 命中时把任务包装成一个用户轮次交给 agent，结果发回原会话
 
-一次性任务（「明天下午三点提醒我」）用 `at` 的 ISO 时间，触发后自动停用。用 `list_pushes` 查看、`cancel_push` 取消。这部分实现位于 [`core/proactive/`](../../core/proactive/)。
+一次性任务（「明天下午三点提醒我」）用 `at` 的 ISO 时间，触发后自动停用。用 `list_pushes` 查看、`cancel_push` 取消。这部分属于应用层能力，位于 [`extensions/proactive/`](../../extensions/proactive/)；网关只是适配层，负责把调度结果发到飞书。
 
 设计取舍：调度器只负责「什么时候触发」，不关心消息怎么发；任务持久化在文件里，网关重启后继续有效。
 
@@ -94,7 +94,7 @@ npm run service:uninstall
 | `lock.ts` | 单实例锁 |
 | `seen.ts` | 消息去重（持久化） |
 | `vision.ts` / `ocr.ts` | 图片转文字（视觉模型 / 本地 OCR） |
-| `../../core/proactive/*` | 主动任务：cron、任务存储、调度器、agent 工具 |
+| `../../extensions/proactive/*` | 主动任务（应用层能力）：cron、任务存储、调度器、agent 工具 |
 
 ## 测试
 

@@ -23,6 +23,8 @@ pi314 是一个**单进程、事件驱动**的 agent Harness。一次交互从�
 
 > 下文 `@pi/*` 为 `@earendil-works/pi-*` 的简称。
 
+包与包之间是「基础库 → 运行时 → 应用」的依赖。**应用内部的纵向分层**（编排层 / 应用层 / 适配层）与新增能力的接入规则见 [layers.md](layers.md)：编排层不感知具体能力，新能力通过扩展、skill 或 MCP 接入。
+
 ```
 @pi/schema（零依赖）
     ↑
@@ -153,10 +155,11 @@ model 输出 toolCall
 
 | 机制 | 位置 | 说明 |
 |---|---|---|
-| cron 解析 | `core/proactive/cron.ts` | 零依赖 5 字段实现，支持步长、区间、列表；日与周同时受限取"或" |
-| 持久化 | `core/proactive/store.ts` | `.pi/proactive.json`，损坏时报可读错误而不是静默清空 |
-| 调度 | `core/proactive/scheduler.ts` | 同分钟去重、一次性任务触发后自动停用、单任务失败不影响其它任务 |
-| 工具 | `core/proactive/tools.ts` | `schedule_push` / `list_pushes` / `cancel_push`，模型负责把"每天早八点"换算成 cron |
+| cron 解析 | `extensions/proactive/cron.ts` | 零依赖 5 字段实现，支持步长、区间、列表；日与周同时受限取"或" |
+| 持久化 | `extensions/proactive/store.ts` | `.pi/proactive.json`，损坏时报可读错误而不是静默清空 |
+| 调度 | `extensions/proactive/scheduler.ts` | 同分钟去重、一次性任务触发后自动停用、单任务失败不影响其它任务 |
+| 工具 | `extensions/proactive/tools.ts` | `schedule_push` / `list_pushes` / `cancel_push`，模型负责把"每天早八点"换算成 cron |
+| 执行方式 | `mode: workflow / agent` | 固定提醒走 workflow（零 LLM）；需要推理才走 agent，且在干净会话里执行、只回传结果 |
 | 网关接线 | `gateway/feishu/index.ts` | 默认发往最近的飞书会话，可用 `FEISHU_PROACTIVE_CHAT_ID` 指定 |
 
 这也回答了面试里"agent 如何自进化"的一个具体例子：**能力不是硬编码在代码里，而是 agent 通过工具把自己的运行时配置写下来，再由 Harness 执行。**

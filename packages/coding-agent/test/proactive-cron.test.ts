@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cronMatches, parseCron } from "../src/core/proactive/cron.ts";
+import { cronMatches, parseCron } from "../src/extensions/proactive/cron.ts";
 
 function at(iso: string): Date {
 	return new Date(iso);

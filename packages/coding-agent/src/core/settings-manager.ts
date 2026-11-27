@@ -81,7 +81,12 @@ function deepMergeObjects(base: Record<string, unknown>, overrides: Record<strin
 	return result;
 }
 
-/** Tools enabled at startup when `defaultTools` does not change them. */
+/**
+ * Tools enabled at startup when `defaultTools` does not change them.
+ *
+ * 这里只放每轮都会用到的核心工具，外加 `tool_search`：后者让长尾能力以 `deferred`
+ * 暴露注册，模型需要时再检索加载。新增能力应走扩展注册，不要往这个列表里加。
+ */
 export const DEFAULT_TOOL_NAMES: readonly string[] = [
 	"read",
 	"bash",
@@ -90,9 +95,7 @@ export const DEFAULT_TOOL_NAMES: readonly string[] = [
 	"remember",
 	"recall",
 	"set_core_memory",
-	"schedule_push",
-	"list_pushes",
-	"cancel_push",
+	"tool_search",
 ];
 
 /** Whether a tool selection entry is a `+name` or `-name` modifier. */

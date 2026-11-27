@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ProactiveScheduler } from "../src/core/proactive/scheduler.ts";
-import type { ProactiveJob } from "../src/core/proactive/store.ts";
+import { ProactiveScheduler } from "../src/extensions/proactive/scheduler.ts";
+import type { ProactiveJob } from "../src/extensions/proactive/store.ts";
 
 let dir: string;
 
@@ -20,6 +20,7 @@ function job(overrides: Partial<ProactiveJob> = {}): ProactiveJob {
 		id: "job-1",
 		name: "早间日程",
 		scene: "日程与时间",
+		mode: "workflow",
 		schedule: { kind: "cron", cron: "0 8 * * *" },
 		prompt: "汇总今天日程",
 		enabled: true,

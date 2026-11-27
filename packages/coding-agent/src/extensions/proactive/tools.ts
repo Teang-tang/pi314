@@ -6,7 +6,7 @@
  */
 
 import { Type } from "typebox";
-import type { ToolDefinition } from "../extensions/types.ts";
+import type { ToolDefinition } from "../../core/extensions/types.ts";
 import { parseCron } from "./cron.ts";
 import { addJob, type ProactiveJob, type ProactiveSchedule, readJobs, removeJob } from "./store.ts";
 
@@ -34,13 +34,19 @@ const schedulePushSchema = Type.Object({
 	scene: Type.Optional(
 		Type.String({ description: "场景标签，例如 日程与时间 / 学习与信息 / 自定义。缺省为 自定义。" }),
 	),
+	mode: Type.Optional(
+		Type.Union([Type.Literal("workflow"), Type.Literal("agent")], {
+			description:
+				"执行方式。workflow（默认）：到点直接把 prompt 当消息发出，零 LLM 调用、成本为 0，适合固定提醒与固定文案。agent：需要读取上下文、汇总或推理时才用，在干净会话里执行，成本更高。拿不准时先用 workflow。",
+		}),
+	),
 });
 
 const schedulePushTool: ToolDefinition<typeof schedulePushSchema, ProactiveJob> = {
 	name: "schedule_push",
 	label: "Schedule push",
 	description:
-		"把用户说的定时提醒/定时汇总记成主动任务。用户描述时间（每天早八点、下周一、三天后）时，由你换算成 cron 或 ISO 时间后调用。规则：只有「日程与时间」「学习与信息」两个场景可以主动，其它场景先问用户；时间含糊时先追问，不要猜。",
+		"把用户说的定时提醒/定时汇总记成主动任务。用户描述时间（每天早八点、下周一、三天后）时，由你换算成 cron 或 ISO 时间后调用。规则：只有「日程与时间」「学习与信息」两个场景可以主动，其它场景先问用户；时间含糊时先追问，不要猜。执行方式优先 workflow（固定提醒不需要 agent），只有需要读取上下文或推理时才用 agent。",
 	parameters: schedulePushSchema,
 	execute: async (_toolCallId, params) => {
 		const hasCron = typeof params.cron === "string" && params.cron.trim().length > 0;
@@ -63,7 +69,13 @@ const schedulePushTool: ToolDefinition<typeof schedulePushSchema, ProactiveJob> 
 		const prompt = params.prompt.trim();
 		if (prompt.length === 0) throw new Error("prompt 不能为空：请写清楚到时间要做什么。");
 		const name = params.name?.trim() || prompt.slice(0, 20);
-		const job = addJob({ name, scene: params.scene?.trim() || "自定义", schedule, prompt });
+		const job = addJob({
+			name,
+			scene: params.scene?.trim() || "自定义",
+			mode: params.mode ?? "workflow",
+			schedule,
+			prompt,
+		});
 
 		return {
 			content: [
@@ -118,11 +130,11 @@ const cancelPushTool: ToolDefinition<typeof cancelPushSchema, boolean> = {
 	},
 };
 
-/** 所有主动任务工具，keyed by tool name。 */
-export function createProactiveToolDefinitions(): Record<string, ToolDefinition<any, any>> {
-	return {
-		schedule_push: schedulePushTool as ToolDefinition<any, any>,
-		list_pushes: listPushesTool as ToolDefinition<any, any>,
-		cancel_push: cancelPushTool as ToolDefinition<any, any>,
-	};
+/** 所有主动任务工具。由扩展以 `deferred` 暴露注册，默认不进入提示，靠 tool_search 按需加载。 */
+export function createProactiveToolDefinitions(): ToolDefinition<any, any>[] {
+	return [
+		schedulePushTool as ToolDefinition<any, any>,
+		listPushesTool as ToolDefinition<any, any>,
+		cancelPushTool as ToolDefinition<any, any>,
+	];
 }

@@ -9,7 +9,7 @@ import {
 	readJobs,
 	removeJob,
 	setJobEnabled,
-} from "../src/core/proactive/store.ts";
+} from "../src/extensions/proactive/store.ts";
 
 let dir: string;
 
@@ -39,6 +39,51 @@ describe("主动任务存储", () => {
 		expect(removeJob(job.id, dir)).toBe(true);
 		expect(removeJob(job.id, dir)).toBe(false);
 		expect(readJobs(dir)).toHaveLength(0);
+	});
+
+	it("mode 缺省为 workflow，显式 agent 可持久化", () => {
+		const plain = addJob(
+			{ name: "a", scene: "自定义", schedule: { kind: "cron", cron: "0 9 * * *" }, prompt: "p" },
+			dir,
+		);
+		expect(plain.mode).toBe("workflow");
+
+		const agent = addJob(
+			{
+				name: "b",
+				scene: "自定义",
+				mode: "agent",
+				schedule: { kind: "cron", cron: "0 9 * * *" },
+				prompt: "p",
+			},
+			dir,
+		);
+		expect(agent.mode).toBe("agent");
+		expect(readJobs(dir).map((job) => job.mode)).toEqual(["workflow", "agent"]);
+	});
+
+	it("旧文件缺少 mode 时按 workflow 读取", () => {
+		const file = proactiveFilePath(dir);
+		mkdirSync(join(dir, ".pi"), { recursive: true });
+		writeFileSync(
+			file,
+			JSON.stringify({
+				version: 1,
+				jobs: [
+					{
+						id: "legacy",
+						name: "旧任务",
+						scene: "自定义",
+						schedule: { kind: "cron", cron: "0 9 * * *" },
+						prompt: "p",
+						enabled: true,
+						createdAt: 0,
+					},
+				],
+			}),
+			"utf-8",
+		);
+		expect(readJobs(dir)[0].mode).toBe("workflow");
 	});
 
 	it("记录触发时间", () => {
