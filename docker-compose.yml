@@ -1,0 +1,15 @@
+services:
+  agent:
+    build: .
+    ports:
+      - "8787:8787"
+    env_file:
+      - .env
+    environment:
+      # 对外监听必须设置 token；compose up 时未设置会直接报错。
+      PI_SERVER_TOKEN: ${PI_SERVER_TOKEN:?请先设置 PI_SERVER_TOKEN}
+      PI_MODEL: ${PI_MODEL:-deepseek/deepseek-flash}
+    volumes:
+      # 会话、记忆、用量、主动任务都落在 .pi，挂载出来避免容器重建丢数据。
+      - ./.pi:/app/.pi
+    restart: unless-stopped

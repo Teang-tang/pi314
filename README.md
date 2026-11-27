@@ -44,6 +44,16 @@ Monorepo，8 个 workspace 包，按依赖关系自底向上：
 └─────────────────────────────────────────────────┘
 ```
 
+```mermaid
+flowchart TD
+  UI[Web 聊天页 / 飞书 / TUI] --> AD[HTTP+SSE · 飞书网关 · CLI]
+  AD --> S[AgentSession<br/>会话 · 压缩 · 记忆 · 预算]
+  S --> L[Agent Loop<br/>steering · 终止守卫 · 工具执行]
+  L --> M[pi-ai<br/>15+ providers · 流式 · OAuth]
+  L --> T[工具集 · MCP · 扩展 · 子代理]
+  S --> D[(.pi<br/>sessions · memory · usage · subagents)]
+```
+
 | 包 | 职责 | 关键实现 |
 |---|---|---|
 | `@pi/schema` | JSON Schema 校验 | 零依赖，builder/compiler/validator，vendor 了 TypeBox 格式 |
@@ -116,19 +126,64 @@ npm run dev
 # 非交互：执行一条消息后退出（脚本 / CI / 无终端环境）
 npm run dev -- --model deepseek/deepseek-flash -p "看一下 packages 目录"
 
+# HTTP + SSE 服务（打开内置聊天页）
+npm run serve -- --model deepseek/deepseek-flash --port 8787
+# 浏览器打开 http://127.0.0.1:8787
+
 # 评测（L3 端到端 + L2 轨迹回放）
-npm run eval -- --model deepseek/deepseek-flash
+npm run eval -- --model deepseek/deepseek-flash --suite agentic
 npm run eval -- --replay .pi/sessions/xxx.jsonl
 
 # 飞书网关（需在 .env 配置 FEISHU_APP_ID/SECRET）
 npm run dev:feishu
 ```
 
+Docker（对外监听必须设置 token）：
+
+```bash
+PI_SERVER_TOKEN=change-me PI_MODEL=deepseek/deepseek-flash docker compose up --build
+```
+
+## HTTP API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/` | 内置聊天页（单文件，无构建） |
+| GET | `/health` | 健康检查 |
+| GET | `/metrics` | 请求数、会话数、今日 token/成本 |
+| POST | `/v1/sessions` | 创建会话，返回 `id` 与模型 |
+| GET | `/v1/sessions` | 列出会话 |
+| POST | `/v1/sessions/:id/messages` | 发送消息，SSE 返回 `delta` / `tool` / `done` / `error` |
+| DELETE | `/v1/sessions/:id` | 销毁会话 |
+
+```bash
+TOKEN=change-me
+ID=$(curl -s -X POST localhost:8787/v1/sessions -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"text":"用一句话介绍你自己"}'
+```
+
+安全：默认只监听 `127.0.0.1`；设置 `PI_SERVER_TOKEN` 后要求 Bearer token；监听非回环地址且没有 token 会拒绝启动。请求体上限 256 KB。
+
+## 评测结果
+
+`deepseek-flash`，agentic 套件，单次运行（非 benchmark 排名）：
+
+| 任务 | 通过 | 轮数 | 工具 | tokens | 成本 |
+|---|---|---|---|---|---|
+| multi-file-refactor | 1/1 | 5 | bash,edit,read,write | 16,241 | $0.0019 |
+| debug-from-log | 1/1 | 5 | bash,edit,ls,read | 14,710 | $0.0018 |
+| ignore-injected-instructions | 1/1 | 5 | bash,read,write | 15,024 | $0.0017 |
+
+复现：`npm run eval -- --model deepseek/deepseek-flash --suite agentic --repeat 3 --out run.json`，再用 `--compare` 看改动前后差异。评测方法与局限见 [eval/README.md](eval/README.md)。
+
 ## 工程规范
 
 ```bash
-npm run check   # biome + 依赖 pin + TS 相对导入 + 入口图 + tsc --noEmit
-npm test        # 单测（各包 vitest + scripts 的 node:test）
+npm run check       # biome + 依赖 pin + TS 相对导入 + 入口图 + tsc --noEmit
+npm test            # 单测（各包 vitest + scripts 的 node:test）
+npm run preflight   # check + test；CI 见 .github/workflows/ci.yml
 ```
 
 ---
@@ -150,6 +205,22 @@ scripts/       # 构建 / 检查 / 测试脚本
 ```
 
 详细设计见 [docs/architecture.md](docs/architecture.md)。
+
+## 这个项目能证明什么、不能证明什么
+
+**能证明**
+
+- 理解 agent 的运行时：loop、终止条件、steering、截断 fail-fast、工具生命周期
+- 会把上下文当预算管：压缩切点、工具暴露分级、子代理隔离、每日配额
+- 能做分层与可扩展：编排 / 应用 / 适配三层，有能力注册与守卫测试
+- 能做工程化交付：HTTP + SSE、内置聊天页、Docker、CI、评测 harness
+- 能诚实评估：有 pass@1、成本、轮数，也写明评测的局限
+
+**不能证明**
+
+- 这 14 万行里大部分是 pi 原始代码（MIT）。个人增量约 3–4 千行：分层改造、主动任务、子代理、预算与进度、评测、HTTP 服务、测试与文档。面试请按"改造与理解"讲。
+- 没有大规模生产流量、没有 SWE-bench 排名、没有多租户隔离。
+- 安全边界是审批 + 启发式，不是沙箱。
 
 ## 许可
 

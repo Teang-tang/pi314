@@ -13,14 +13,7 @@ import { createAgentSession } from "../core/sdk.ts";
 import { getDefaultSessionDir, SessionManager } from "../core/session-manager.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
 import type { Args } from "./args.ts";
-
-function resolveModel(runtime: ModelRuntime, spec: string) {
-	const slash = spec.indexOf("/");
-	if (slash > 0 && slash < spec.length - 1) {
-		return runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1));
-	}
-	return runtime.getModels().find((model) => model.id === spec || model.name === spec);
-}
+import { resolveModelSpec } from "./model-spec.ts";
 
 /** 返回进程退出码：0 成功，1 模型/执行失败，2 用法错误。 */
 export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<number> {
@@ -31,7 +24,7 @@ export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<num
 	}
 
 	const modelRuntime = await ModelRuntime.create({});
-	const model = args.model ? resolveModel(modelRuntime, args.model) : modelRuntime.getModels()[0];
+	const model = args.model ? resolveModelSpec(modelRuntime, args.model) : modelRuntime.getModels()[0];
 	if (!model) {
 		console.error(
 			args.model

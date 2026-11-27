@@ -33,6 +33,8 @@
     "profile:tui": "node scripts/profile-coding-agent-node.mjs --mode tui",
     "profile:rpc": "node scripts/profile-coding-agent-node.mjs --mode rpc",
     "eval": "node --import ./packages/coding-agent/src/experimental/source-resolver.ts packages/coding-agent/src/cli/eval.ts",
+    "serve": "node --import ./packages/coding-agent/src/experimental/source-resolver.ts packages/coding-agent/src/cli/serve.ts",
+    "preflight": "npm run check && npm test",
     "test": "npm run test:scripts && npm run test --workspace packages --if-present",
     "test:scripts": "node --test scripts/*.test.mjs scripts/*.test.ts"
   },
