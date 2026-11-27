@@ -1,0 +1,84 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Model } from "@earendil-works/pi-ai";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createPlanExecuteToolDefinition, parsePlanResponse, parseVerify } from "../src/core/tools/plan-execute.ts";
+
+const model = {
+	id: "test-model",
+	name: "test",
+	api: "unknown",
+	provider: "test",
+	baseUrl: "",
+	reasoning: false,
+	input: [],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 1000,
+	maxTokens: 100,
+} satisfies Model<any>;
+
+let dir: string;
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "pi-pe-"));
+});
+
+afterEach(() => {
+	rmSync(dir, { recursive: true, force: true });
+});
+
+function createTool() {
+	return createPlanExecuteToolDefinition({
+		cwd: dir,
+		parentModel: () => model,
+		resolveModel: () => undefined,
+		streamFn: async () => {
+			throw new Error("不应调用模型");
+		},
+		buildTools: () => [],
+		getSessionId: () => "test-session",
+	});
+}
+
+describe("Plan-and-Execute 解析", () => {
+	it("从代码围栏或纯文本里抽出计划", () => {
+		const fenced = '```json\n{"steps":[{"title":"实现 A","detail":"改 a.js","acceptance":"node test.js"}]}\n```';
+		expect(parsePlanResponse(fenced)).toEqual([{ title: "实现 A", detail: "改 a.js", acceptance: "node test.js" }]);
+
+		const bare = '{"steps":[{"title":"第一步"}]}';
+		expect(parsePlanResponse(bare)?.[0]).toEqual({ title: "第一步", detail: "第一步", acceptance: "" });
+	});
+
+	it("非法输出返回 undefined", () => {
+		expect(parsePlanResponse("我不会")).toBeUndefined();
+		expect(parsePlanResponse('{"steps":[]}')).toBeUndefined();
+		expect(parsePlanResponse('{"steps":[{"detail":"no title"}]}')).toBeUndefined();
+	});
+
+	it("VERIFY 取最后一次标记，缺省为 FAIL", () => {
+		expect(parseVerify("...\nVERIFY: PASS")).toBe("PASS");
+		expect(parseVerify("VERIFY: FAIL\n改完再看\nVERIFY: PASS")).toBe("PASS");
+		expect(parseVerify("完成了")).toBe("FAIL");
+	});
+});
+
+describe("Plan-and-Execute 工具", () => {
+	it("空任务直接报错，不启动规划", async () => {
+		await expect(createTool().execute("t", { task: "  " }, undefined, undefined, undefined as never)).rejects.toThrow(
+			/task 不能为空/,
+		);
+	});
+
+	it("无法解析的模型报错", async () => {
+		await expect(
+			createTool().execute(
+				"t",
+				{ task: "做点事", model: "no-such/model" },
+				undefined,
+				undefined,
+				undefined as never,
+			),
+		).rejects.toThrow(/无法解析模型/);
+	});
+});

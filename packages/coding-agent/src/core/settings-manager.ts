@@ -101,6 +101,7 @@ export const DEFAULT_TOOL_NAMES: readonly string[] = [
 	"tool_search",
 	"delegate",
 	"plan",
+	"plan_execute",
 ];
 
 /** Whether a tool selection entry is a `+name` or `-name` modifier. */

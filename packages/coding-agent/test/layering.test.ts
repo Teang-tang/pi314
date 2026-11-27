@@ -14,6 +14,7 @@ describe("分层守卫", () => {
 				"delegate",
 				"edit",
 				"plan",
+				"plan_execute",
 				"read",
 				"recall",
 				"remember",

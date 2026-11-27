@@ -22,6 +22,7 @@
 - **分层可扩展**：编排层 / 应用层 / 适配层分离，新能力以扩展、skill、MCP 接入，不进核心默认工具集。见 [docs/layers.md](docs/layers.md)
 - **子代理**：`delegate` 把有界子任务交给独立上下文，只回传结构化结论；profile 声明工具/模型/预算，并发与深度有硬上限。见 [docs/subagents.md](docs/subagents.md)
 - **长任务规划**：`plan` 工具把多步计划持久化到 `.pi/plans/`，系统提示与压缩摘要都会重新注入，压缩后计划不丢
+- **Plan-and-Execute**：`plan_execute` 独立规划 → 逐步隔离执行 → 验收标记 → 失败重规划；代价是 token 约为单 agent 的 4 倍
 - **成本与可靠性**：每日 token/成本预算硬闸门、飞书长任务进度与 `/stop` 取消、系统提示的指令层级防注入
 
 ---
@@ -179,6 +180,9 @@ curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" \
 | deep（×3） | deep-cross-module | 3/3 | 5.3 | bash,edit,find,ls,read | 16,726 | $0.0020 |
 | deep（×3） | deep-hidden-tests | 3/3 | 5.0 | bash,write,find,ls,read | 17,681 | $0.0029 |
 | deep | deep-long-horizon | 1/1 | 6.0 | bash,ls,plan,read,write | 24,727 | $0.0033 |
+| deep | deep-plan-execute | 1/1 | 3.0 | bash,plan_execute | 70,134 | $0.0099 |
+
+`deep-plan-execute` 的 token 含规划器与 3 个执行器子代理，按工作区账本计量；这就是 P&E 相对单 agent 的真实成本（约 4 倍），换来可审计、可验收、失败可重规划。
 
 deep 套件用**隐藏测试**判定：agent 只看到基础用例，边界用例在判定时才注入，用来验证是否真的按规格实现，而不是照着可见测试改。
 

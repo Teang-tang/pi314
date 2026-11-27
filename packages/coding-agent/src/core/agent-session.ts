@@ -155,6 +155,7 @@ import { type BashOperations, createLocalBashOperations } from "./tools/bash.ts"
 import { createDelegateToolDefinition } from "./tools/delegate.ts";
 import { createAllToolDefinitions } from "./tools/index.ts";
 import { planTool } from "./tools/plan.ts";
+import { createPlanExecuteToolDefinition } from "./tools/plan-execute.ts";
 import { buildSubagentTools } from "./tools/subagent-tools.ts";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.ts";
 import { addUsageToTotals, combineUsage, createUsageTotals } from "./usage-totals.ts";
@@ -3860,6 +3861,26 @@ export class AgentSession {
 			buildTools: (names) => buildSubagentTools(this._cwd, names),
 			getParentMessages: () => this.agent.state.messages,
 			convertToLlm,
+			beforeToolCall: this.agent.beforeToolCall,
+			afterToolCall: this.agent.afterToolCall,
+		});
+
+		// Plan-and-Execute：独立规划 → 逐步隔离执行 → 失败重规划。
+		baseToolDefinitions.plan_execute = createPlanExecuteToolDefinition({
+			cwd: this._cwd,
+			parentModel: () => {
+				const model = this.model;
+				if (!model) throw new Error("没有可用模型，无法启动规划器。");
+				return model;
+			},
+			resolveModel: (spec) => {
+				const slash = spec.indexOf("/");
+				if (slash <= 0 || slash === spec.length - 1) return undefined;
+				return this._modelRuntime.getModel(spec.slice(0, slash), spec.slice(slash + 1));
+			},
+			streamFn: this.agent.streamFunction,
+			buildTools: (names) => buildSubagentTools(this._cwd, names),
+			getSessionId: () => this.sessionManager.getSessionId(),
 			beforeToolCall: this.agent.beforeToolCall,
 			afterToolCall: this.agent.afterToolCall,
 		});

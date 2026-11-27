@@ -15,7 +15,7 @@
 ## 二、关键边界
 
 1. **编排层只认识 `ToolDefinition` 接口**，不认识 `schedule_push`、`mcp__*` 这类具体名字。
-   `delegate` 与 `plan` 是例外中的例外：它们属于**编排能力**（决定何时把子任务交给独立上下文、如何维护长任务状态），因此常驻默认面；子代理的能力边界由应用层配置（`.pi/agents/*.md`）决定，见 [subagents.md](subagents.md)。
+   `delegate`、`plan`、`plan_execute` 是例外中的例外：它们属于**编排能力**（何时交给独立上下文、如何维护长任务状态、何时用 Plan-and-Execute），因此常驻默认面；子代理的能力边界由应用层配置（`.pi/agents/*.md`）决定，见 [subagents.md](subagents.md)。
 2. **应用层不 import 适配层**：`extensions/proactive` 不知道飞书存在，只暴露调度器与任务文件。
 3. **适配层做注入**：飞书网关实现发送通道，通过 `ProactiveScheduler` 的 `run` 回调注入。这是端口-适配器模式，不是应用层反向依赖。
 
