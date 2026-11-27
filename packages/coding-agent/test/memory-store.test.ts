@@ -17,6 +17,12 @@ afterEach(() => {
 });
 
 describe("memory-store 长期记忆", () => {
+	it("写入的 JSONL 不含内联向量", () => {
+		remember("用户喜欢美式咖啡", "preference", ["coffee"]);
+		const raw = readFileSync(join(dir, ".pi", "memory", "long-term.jsonl"), "utf-8");
+		expect(raw).not.toContain("embedding");
+	});
+
 	it("remember 写入并可按关键词 recall", async () => {
 		remember("用户喜欢美式咖啡", "preference", ["coffee"]);
 		const result = await recall("美式");

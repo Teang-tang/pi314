@@ -42,8 +42,8 @@ export async function embed(text: string): Promise<number[] | null> {
 	}
 }
 
-/** Cosine similarity between two equal-length vectors. */
-export function cosineSimilarity(a: number[], b: number[]): number {
+/** Cosine similarity between two equal-length vectors（支持 Float32Array）。 */
+export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
 	let dot = 0;
 	let normA = 0;
 	let normB = 0;

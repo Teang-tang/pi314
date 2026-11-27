@@ -3,17 +3,21 @@
  *
  * Two layers live under the project's .pi/memory/:
  * - core.md: small, always-injected identity and preferences (markdown)
- * - long-term.jsonl: cross-session facts, preferences, lessons and episodes (append-only JSONL)
+ * - long-term.jsonl: cross-session facts, preferences, lessons and episodes
  *
+ * 向量不再内联在 JSONL 里：内容与向量分开存（见 embedding-store.ts），
+ * 让 remember() 只重写纯文本，避免「加一条记忆重写整份带大数组的文件」。
  * Episodic (session) memory stays in the existing session JSONL files and is not duplicated here.
- * Retrieval is keyword-based for now; an embedding recall path replaces `query` once memory grows.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { uuidv7 } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME } from "../../config.ts";
+import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
+import { withFileLockSync } from "../../utils/file-lock.ts";
 import { cosineSimilarity, embed } from "./embedding.ts";
+import { loadEmbeddings, saveEmbedding } from "./embedding-store.ts";
 
 export type MemoryType = "fact" | "preference" | "lesson" | "episode";
 
@@ -24,6 +28,10 @@ export interface MemoryEntry {
 	tags: string[];
 	createdAt: number;
 	updatedAt: number;
+	/**
+	 * 旧格式的内联向量。仅在读取历史文件时出现；下次写入会剥离并迁移到 embedding-store。
+	 * 新代码不要写这个字段。
+	 */
 	embedding?: number[];
 }
 
@@ -71,9 +79,14 @@ function readLongTerm(): MemoryEntry[] {
 	return entries;
 }
 
+/** 写回长期记忆：剥离旧内联向量，原子替换整个文件。调用方负责加锁。 */
 function writeLongTerm(entries: MemoryEntry[]): void {
 	ensureDir();
-	writeFileSync(longTermPath(), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`, "utf-8");
+	const lines = entries.map((entry) => {
+		const { embedding: _legacyVector, ...persisted } = entry;
+		return JSON.stringify(persisted);
+	});
+	atomicWriteFileSync(longTermPath(), `${lines.join("\n")}\n`);
 }
 
 /** Read the core memory as plain text. Empty string when none exists. */
@@ -86,7 +99,7 @@ export function getCoreMemory(): string {
 /** Replace the core memory wholesale. */
 export function setCoreMemory(text: string): void {
 	ensureDir();
-	writeFileSync(corePath(), `${text.trimEnd()}\n`, "utf-8");
+	atomicWriteFileSync(corePath(), `${text.trimEnd()}\n`);
 }
 
 /** Append one long-term memory entry. */
@@ -99,9 +112,11 @@ export function remember(content: string, type: MemoryType = "fact", tags: strin
 		createdAt: Date.now(),
 		updatedAt: Date.now(),
 	};
-	const entries = readLongTerm();
-	entries.push(entry);
-	writeLongTerm(entries);
+	withFileLockSync(longTermPath(), () => {
+		const entries = readLongTerm();
+		entries.push(entry);
+		writeLongTerm(entries);
+	});
 	return entry;
 }
 
@@ -118,20 +133,42 @@ function keywordRecall(entries: MemoryEntry[], keyword: string): MemoryEntry[] {
 		.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-/** Compute embeddings for entries that lack one, caching them back to disk. */
-async function ensureEmbeddings(entries: MemoryEntry[]): Promise<MemoryEntry[]> {
-	const missing = entries.filter((entry) => !entry.embedding);
-	if (missing.length === 0) return entries;
-	let changed = false;
-	for (const entry of missing) {
+/**
+ * 确保每条记忆都有向量：先读旁路存储，再把旧内联向量迁移过去，
+ * 最后为缺失的条目调用 embedding 接口。返回 id → 向量。
+ */
+async function ensureEmbeddings(entries: MemoryEntry[]): Promise<Map<string, Float32Array>> {
+	const dir = memoryDir();
+	const vectors = loadEmbeddings(
+		dir,
+		entries.map((entry) => entry.id),
+	);
+	let migratedLegacy = false;
+
+	for (const entry of entries) {
+		if (vectors.has(entry.id)) continue;
+
+		// 旧格式：向量内联在 JSONL 里，迁移到旁路存储并从内存对象剥离。
+		if (entry.embedding && entry.embedding.length > 0) {
+			const legacyVector = entry.embedding;
+			saveEmbedding(entry.id, legacyVector, dir);
+			vectors.set(entry.id, new Float32Array(legacyVector));
+			delete entry.embedding;
+			migratedLegacy = true;
+			continue;
+		}
+
 		const vector = await embed(entry.content);
 		if (vector) {
-			entry.embedding = vector;
-			changed = true;
+			saveEmbedding(entry.id, vector, dir);
+			vectors.set(entry.id, new Float32Array(vector));
 		}
 	}
-	if (changed) writeLongTerm(entries);
-	return entries;
+
+	if (migratedLegacy) {
+		withFileLockSync(longTermPath(), () => writeLongTerm(entries));
+	}
+	return vectors;
 }
 
 /** Return matching entries: keyword while memory is small, embedding similarity once it grows. */
@@ -142,9 +179,13 @@ export async function recall(keyword: string): Promise<RecallResult> {
 	const queryEmbedding = await embed(keyword);
 	if (!queryEmbedding) return { entries: keywordRecall(entries, keyword), mode: "keyword" };
 
-	const embedded = await ensureEmbeddings(entries);
-	const matches = embedded
-		.map((entry) => ({ entry, score: entry.embedding ? cosineSimilarity(queryEmbedding, entry.embedding) : 0 }))
+	const vectors = await ensureEmbeddings(entries);
+	const query = new Float32Array(queryEmbedding);
+	const matches = entries
+		.map((entry) => {
+			const vector = vectors.get(entry.id);
+			return { entry, score: vector ? cosineSimilarity(query, vector) : 0 };
+		})
 		.sort((a, b) => b.score - a.score)
 		.slice(0, EMBED_TOP_K)
 		.map((item) => item.entry);
@@ -161,19 +202,23 @@ export function updateMemory(
 	id: string,
 	patch: Partial<Pick<MemoryEntry, "content" | "type" | "tags">>,
 ): MemoryEntry | undefined {
-	const entries = readLongTerm();
-	const index = entries.findIndex((entry) => entry.id === id);
-	if (index === -1) return undefined;
-	entries[index] = { ...entries[index], ...patch, updatedAt: Date.now() };
-	writeLongTerm(entries);
-	return entries[index];
+	return withFileLockSync(longTermPath(), () => {
+		const entries = readLongTerm();
+		const index = entries.findIndex((entry) => entry.id === id);
+		if (index === -1) return undefined;
+		entries[index] = { ...entries[index], ...patch, updatedAt: Date.now() };
+		writeLongTerm(entries);
+		return entries[index];
+	});
 }
 
 /** Remove an entry by id. Returns true when it was found and removed. */
 export function forget(id: string): boolean {
-	const entries = readLongTerm();
-	const next = entries.filter((entry) => entry.id !== id);
-	if (next.length === entries.length) return false;
-	writeLongTerm(next);
-	return true;
+	return withFileLockSync(longTermPath(), () => {
+		const entries = readLongTerm();
+		const next = entries.filter((entry) => entry.id !== id);
+		if (next.length === entries.length) return false;
+		writeLongTerm(next);
+		return true;
+	});
 }
