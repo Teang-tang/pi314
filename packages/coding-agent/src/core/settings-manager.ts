@@ -85,8 +85,10 @@ function deepMergeObjects(base: Record<string, unknown>, overrides: Record<strin
 /**
  * Tools enabled at startup when `defaultTools` does not change them.
  *
- * 这里只放每轮都会用到的核心工具，外加 `tool_search`：后者让长尾能力以 `deferred`
- * 暴露注册，模型需要时再检索加载。新增能力应走扩展注册，不要往这个列表里加。
+ * 这里只放每轮都会用到的核心工具，外加 `tool_search` 与 `delegate`：
+ * - `tool_search` 让长尾能力以 `deferred` 暴露注册，模型需要时再检索加载
+ * - `delegate` 是编排能力（决定何时把子任务交给独立上下文），不是领域能力
+ * 新增领域能力应走扩展注册，不要往这个列表里加。
  */
 export const DEFAULT_TOOL_NAMES: readonly string[] = [
 	"read",
@@ -97,6 +99,7 @@ export const DEFAULT_TOOL_NAMES: readonly string[] = [
 	"recall",
 	"set_core_memory",
 	"tool_search",
+	"delegate",
 ];
 
 /** Whether a tool selection entry is a `+name` or `-name` modifier. */

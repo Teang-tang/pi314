@@ -44,9 +44,10 @@ plans/
 .pi/hf-sessions/
 .pi/hf-sessions-backup/
 .pi/settings.json
-# Personal data: memory, session history, gateway mappings, installed packages
+# Personal data: memory, session history, gateway mappings, subagent traces, installed packages
 .pi/memory/
 .pi/sessions/
+.pi/subagents/
 .pi/gateway/
 .pi/ocr/
 .pi/logs/

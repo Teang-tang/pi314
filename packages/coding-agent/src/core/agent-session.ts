@@ -62,6 +62,7 @@ import { stripFrontmatter } from "../utils/frontmatter.ts";
 import { processImage } from "../utils/image-process.ts";
 import { sleep } from "../utils/sleep.ts";
 import { normalizeToolResultImages } from "../utils/tool-result-images.ts";
+import { loadAgentProfiles } from "./agents/profiles.ts";
 import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "./auth-guidance.ts";
 import { type BashResult, executeBashWithOperations } from "./bash-executor.ts";
 import { generateBugReportSummary } from "./bug-report.ts";
@@ -149,7 +150,9 @@ import {
 	normalizeBuildSystemPromptOptions,
 } from "./system-prompt.ts";
 import { type BashOperations, createLocalBashOperations } from "./tools/bash.ts";
+import { createDelegateToolDefinition } from "./tools/delegate.ts";
 import { createAllToolDefinitions } from "./tools/index.ts";
+import { buildSubagentTools } from "./tools/subagent-tools.ts";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.ts";
 import { addUsageToTotals, combineUsage, createUsageTotals } from "./usage-totals.ts";
 import {
@@ -3783,11 +3786,11 @@ export class AgentSession {
 		const autoResizeImages = this.settingsManager.getImageAutoResize();
 		const shellCommandPrefix = this.settingsManager.getShellCommandPrefix();
 		const shellPath = this.settingsManager.getShellPath();
-		const baseToolDefinitions = this._baseToolsOverride
+		const baseToolDefinitions: Record<string, ToolDefinition<any, any>> = this._baseToolsOverride
 			? Object.fromEntries(
 					Object.entries(this._baseToolsOverride).map(([name, tool]) => [
 						name,
-						createToolDefinitionFromAgentTool(tool),
+						createToolDefinitionFromAgentTool(tool) as ToolDefinition,
 					]),
 				)
 			: {
@@ -3798,9 +3801,29 @@ export class AgentSession {
 					...createMemoryToolDefinitions(),
 				};
 
-		this._baseToolDefinitions = new Map(
-			Object.entries(baseToolDefinitions).map(([name, tool]) => [name, tool as ToolDefinition]),
-		);
+		// 子代理委派属于编排能力：主 agent 自行判断何时把有界子任务交给独立上下文。
+		baseToolDefinitions.delegate = createDelegateToolDefinition({
+			cwd: this._cwd,
+			parentModel: () => {
+				const model = this.model;
+				if (!model) throw new Error("没有可用模型，无法启动子代理。");
+				return model;
+			},
+			resolveModel: (spec) => {
+				const slash = spec.indexOf("/");
+				if (slash <= 0 || slash === spec.length - 1) return undefined;
+				return this._modelRuntime.getModel(spec.slice(0, slash), spec.slice(slash + 1));
+			},
+			streamFn: this.agent.streamFunction,
+			loadProfiles: () => loadAgentProfiles(this._cwd).profiles,
+			buildTools: (names) => buildSubagentTools(this._cwd, names),
+			getParentMessages: () => this.agent.state.messages,
+			convertToLlm,
+			beforeToolCall: this.agent.beforeToolCall,
+			afterToolCall: this.agent.afterToolCall,
+		});
+
+		this._baseToolDefinitions = new Map(Object.entries(baseToolDefinitions));
 
 		const extensionsResult = this._resourceLoader.getExtensions();
 		if (options.flagValues) {
