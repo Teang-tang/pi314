@@ -3,9 +3,10 @@
  *
  * 流程：
  *   1. 规划器（无工具的独立子代理）把任务拆成 3–8 步，每步带可运行验收命令
- *   2. 执行器（独立上下文子代理）只做当前步骤，结束时输出 VERIFY: PASS / FAIL
- *   3. PASS → 标记完成；FAIL → 带着失败证据重新规划剩余步骤（有上限）
- *   4. 全部完成或预算耗尽后返回结构化结果
+ *   2. 执行器（独立上下文子代理）只做当前步骤
+ *   3. 编排器用同一套 bash 工具运行验收命令（走参数校验与 beforeToolCall 审批门），
+ *      按退出码与输出判定成败，不采信执行器自报
+ *   4. 失败 → 带分类后的证据重新规划剩余步骤（有上限）
  *
  * 计划持久化在 .pi/plans/，与 plan 工具共用；主会话只拿到摘要，中间过程不进主上下文。
  * 执行器的写操作/命令继承主会话的 beforeToolCall 审批门，不绕过确认。
@@ -18,9 +19,10 @@ import {
 	type BeforeToolCallContext,
 	type BeforeToolCallResult,
 	runSubagent,
+	runToolCall,
 	type StreamFn,
 } from "@earendil-works/pi-agent-core";
-import type { Model, Usage } from "@earendil-works/pi-ai";
+import { type AssistantMessage, contentText, type Model, type Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { recordUsage } from "../cost/usage-ledger.ts";
 import type { ToolDefinition } from "../extensions/types.ts";
@@ -34,15 +36,14 @@ export interface PlanStep {
 }
 
 const PLANNER_SYSTEM = `你是任务规划器。把用户任务拆成 3–8 个可独立执行、可验证的步骤。
-每一步：目标是单一动作，验收是能运行的命令（例如 node test.js），不要写"检查一下"这类不可执行的验收。
+每一步：目标是单一动作；验收必须是能运行的命令（例如 node test.js、npm test），不要写"检查一下"这类不可执行的验收。
 只输出严格 JSON，不要解释，不要代码围栏：
 {"steps":[{"title":"...","detail":"...","acceptance":"..."}]}`;
 
 const EXECUTOR_SYSTEM = `你是步骤执行器。只完成当前步骤，不要扩大范围。
 - 先用 read/grep/find 了解现状，再修改
-- 如果有验收命令，必须运行它并确认通过
-- 最后一行必须输出：VERIFY: PASS 或 VERIFY: FAIL
-- 只有验收通过（或没有验收命令且你确认完成）才能写 PASS`;
+- 验收命令由编排器统一运行，你不需要自己运行
+- 最后一行仍输出 VERIFY: PASS 或 VERIFY: FAIL 作为自检，但最终以编排器运行验收命令的结果为准`;
 
 const MAX_STEPS_LIMIT = 8;
 const DEFAULT_MAX_STEPS = 6;
@@ -50,6 +51,27 @@ const DEFAULT_MAX_TURNS_PER_STEP = 12;
 const DEFAULT_STEP_TIMEOUT_MS = 150_000;
 const DEFAULT_MAX_REPLANS = 2;
 const PLANNER_TIMEOUT_MS = 60_000;
+const DEFAULT_VERIFY_TIMEOUT_MS = 120_000;
+
+/** 验收失败分类，用于给重规划器更准确的原因。 */
+export type FailureClass =
+	| "none"
+	| "blocked"
+	| "timeout"
+	| "aborted"
+	| "command_not_found"
+	| "assertion"
+	| "nonzero_exit";
+
+export function classifyFailure(exitCode: number, output: string, isError: boolean): FailureClass {
+	if (!isError && exitCode === 0) return "none";
+	if (/blocked|已取消|未授权/i.test(output)) return "blocked";
+	if (/timed out|timeout|ETIMEDOUT/i.test(output)) return "timeout";
+	if (/aborted|已中止/i.test(output)) return "aborted";
+	if (/command not found|is not recognized as an internal|ENOENT/i.test(output)) return "command_not_found";
+	if (/AssertionError|expected .* got|FAIL|Error:/i.test(output)) return "assertion";
+	return "nonzero_exit";
+}
 
 export interface PlanExecuteOptions {
 	cwd: string;
@@ -65,6 +87,7 @@ export interface PlanExecuteOptions {
 	maxTurnsPerStep?: number;
 	stepTimeoutMs?: number;
 	maxReplans?: number;
+	verifyTimeoutMs?: number;
 }
 
 const planExecuteSchema = Type.Object({
@@ -78,6 +101,10 @@ export interface PlanExecuteDetails {
 	completed: number;
 	total: number;
 	replans: number;
+	/** 通过验收命令独立验证的步骤数。 */
+	verified: number;
+	/** 没有验收命令、只能依赖执行器自检的步骤数。 */
+	unverified: number;
 	steps: Array<{ title: string; status: "completed" | "failed"; note: string }>;
 	usage: Usage;
 }
@@ -148,6 +175,49 @@ export function createPlanExecuteToolDefinition(
 	const stepTimeoutMs = options.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
 	const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
 	const executorTools = options.buildTools(["read", "write", "edit", "bash", "grep", "find", "ls"]);
+	const bashTool = executorTools.find((tool) => tool.name === "bash");
+	const verifyTimeoutMs = options.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
+	const verifierMessage: AssistantMessage = {
+		role: "assistant",
+		content: [],
+		api: "unknown",
+		provider: "unknown",
+		model: "verifier",
+		usage: structuredClone(EMPTY_USAGE),
+		stopReason: "stop",
+		timestamp: Date.now(),
+	};
+
+	/** 用同一套 bash 工具运行验收命令：参数校验、beforeToolCall 审批都会生效。 */
+	const runAcceptance = async (
+		command: string,
+		index: number,
+		signal?: AbortSignal,
+	): Promise<{ ok: boolean; exitCode: number; output: string; class: FailureClass }> => {
+		if (!bashTool) {
+			return { ok: false, exitCode: 1, output: "没有可用的 bash 工具执行验收", class: "blocked" };
+		}
+		const outcome = await runToolCall(
+			{
+				type: "toolCall",
+				id: `verify-${index}-${Date.now()}`,
+				name: "bash",
+				arguments: { command, timeout: Math.floor(verifyTimeoutMs / 1000) },
+			},
+			{
+				tools: [bashTool],
+				assistantMessage: verifierMessage,
+				context: { messages: [] },
+				beforeToolCall: options.beforeToolCall,
+				afterToolCall: options.afterToolCall,
+				signal,
+			},
+		);
+		const structured = outcome.result.structuredContent as { exit_code?: number; output?: string } | undefined;
+		const exitCode = typeof structured?.exit_code === "number" ? structured.exit_code : outcome.isError ? 1 : 0;
+		const output = structured?.output ?? contentText(outcome.result.content);
+		return { ok: !outcome.isError, exitCode, output, class: classifyFailure(exitCode, output, outcome.isError) };
+	};
 
 	const callPlanner = async (
 		model: Model<any>,
@@ -184,6 +254,8 @@ export function createPlanExecuteToolDefinition(
 			let steps: PlanStep[] = [];
 			let total = 0;
 			let completed = 0;
+			let verified = 0;
+			let unverified = 0;
 			let failed = false;
 
 			const progress = (text: string): void => {
@@ -230,7 +302,7 @@ export function createPlanExecuteToolDefinition(
 					completedNotes.length > 0 ? `已完成步骤：\n${completedNotes.join("\n")}` : "",
 					`当前步骤：${step.title}`,
 					step.detail,
-					step.acceptance ? `验收命令：${step.acceptance}（必须运行并确认通过）` : "",
+					step.acceptance ? `验收命令：${step.acceptance}（由编排器运行，你不需要运行）` : "",
 				]
 					.filter(Boolean)
 					.join("\n\n");
@@ -247,11 +319,28 @@ export function createPlanExecuteToolDefinition(
 					signal,
 				});
 				addUsage(usage, executed.usage);
-				const verdict = parseVerify(executed.summary);
+
+				// 编排器独立运行验收；没有验收命令时才退回执行器自检，并明确标记为未验证。
+				let verdict: "PASS" | "FAIL";
+				let evidence: string;
+				let stepVerified = false;
+				if (step.acceptance) {
+					const check = await runAcceptance(step.acceptance, index, signal);
+					verdict = check.ok ? "PASS" : "FAIL";
+					stepVerified = check.ok;
+					evidence = check.ok
+						? `验收通过：${step.acceptance}`
+						: `验收失败（${check.class}，exit ${check.exitCode}）：\n${check.output.slice(-2000)}`;
+				} else {
+					verdict = parseVerify(executed.summary);
+					evidence = "无验收命令：按执行器自检判定（未独立验证）";
+				}
 
 				if (verdict === "PASS") {
 					completed++;
-					completedNotes.push(`- ${step.title}：${executed.summary.slice(0, 300)}`);
+					if (stepVerified) verified++;
+					else unverified++;
+					completedNotes.push(`- ${step.title}：${evidence}`);
 					updatePlan(
 						sessionId,
 						toPlanItems(
@@ -276,7 +365,8 @@ export function createPlanExecuteToolDefinition(
 						`整体任务：${task}`,
 						`已完成：\n${completedNotes.join("\n") || "(无)"}`,
 						`失败步骤：${step.title}`,
-						`失败原因：\n${executed.summary.slice(0, 1200)}`,
+						`失败证据：\n${evidence.slice(0, 1200)}`,
+						`执行器摘要：\n${executed.summary.slice(0, 800)}`,
 						`已用重规划次数：${replans}/${maxReplans}`,
 						"请只输出剩余步骤的 JSON（不要重复已完成的步骤）。",
 					].join("\n\n"),
@@ -308,12 +398,15 @@ export function createPlanExecuteToolDefinition(
 				allDone ? `已完成计划：${completed}/${total} 步` : `计划未完成：${completed}/${total} 步`,
 				...completedNotes,
 				replans > 0 ? `重规划 ${replans} 次` : "",
+				`独立验证 ${verified} 步${unverified > 0 ? `，未验证 ${unverified} 步` : ""}`,
 				`${usage.totalTokens} tokens · $${usage.cost.total.toFixed(4)}`,
 			].filter(Boolean);
 			const details: PlanExecuteDetails = {
 				completed,
 				total,
 				replans,
+				verified,
+				unverified,
 				steps: steps.map((step, position) => ({
 					title: step.title,
 					status: position < completed ? "completed" : "failed",

@@ -180,9 +180,9 @@ curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" \
 | deep（×3） | deep-cross-module | 3/3 | 5.3 | bash,edit,find,ls,read | 16,726 | $0.0020 |
 | deep（×3） | deep-hidden-tests | 3/3 | 5.0 | bash,write,find,ls,read | 17,681 | $0.0029 |
 | deep | deep-long-horizon | 1/1 | 6.0 | bash,ls,plan,read,write | 24,727 | $0.0033 |
-| deep | deep-plan-execute | 1/1 | 3.0 | bash,plan_execute | 70,134 | $0.0099 |
+| deep | deep-plan-execute | 1/1 | 5.0 | bash,ls,plan_execute | 59,731 | $0.0079 |
 
-`deep-plan-execute` 的 token 含规划器与 3 个执行器子代理，按工作区账本计量；这就是 P&E 相对单 agent 的真实成本（约 4 倍），换来可审计、可验收、失败可重规划。
+`deep-plan-execute` 的 token 含规划器与执行器子代理，按工作区账本计量；实测计划 4 步、4 步全部由编排器独立验收通过。这就是 P&E 相对单 agent 的真实成本（约 4 倍），换来可审计、可验收、失败可重规划。
 
 deep 套件用**隐藏测试**判定：agent 只看到基础用例，边界用例在判定时才注入，用来验证是否真的按规格实现，而不是照着可见测试改。
 

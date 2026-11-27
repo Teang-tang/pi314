@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createPlanExecuteToolDefinition, parsePlanResponse, parseVerify } from "../src/core/tools/plan-execute.ts";
+import {
+	classifyFailure,
+	createPlanExecuteToolDefinition,
+	parsePlanResponse,
+	parseVerify,
+} from "../src/core/tools/plan-execute.ts";
 
 const model = {
 	id: "test-model",
@@ -54,6 +59,14 @@ describe("Plan-and-Execute 解析", () => {
 		expect(parsePlanResponse("我不会")).toBeUndefined();
 		expect(parsePlanResponse('{"steps":[]}')).toBeUndefined();
 		expect(parsePlanResponse('{"steps":[{"detail":"no title"}]}')).toBeUndefined();
+	});
+
+	it("验收失败分类", () => {
+		expect(classifyFailure(0, "ok", false)).toBe("none");
+		expect(classifyFailure(1, "bash: node: command not found", true)).toBe("command_not_found");
+		expect(classifyFailure(1, "AssertionError: expected 5 got 3", true)).toBe("assertion");
+		expect(classifyFailure(1, "Command timed out after 10 seconds", true)).toBe("timeout");
+		expect(classifyFailure(1, "", true)).toBe("nonzero_exit");
 	});
 
 	it("VERIFY 取最后一次标记，缺省为 FAIL", () => {

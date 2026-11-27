@@ -130,7 +130,7 @@ npm run eval -- --replay .pi/sessions/xxx.jsonl
 | deep | `deep-cross-module` | 四个模块里定位字符串拼接 bug，隐藏测试查空输入/空白/非数字 |
 | deep | `deep-hidden-tests` | 按规格实现时长解析，隐藏测试查合法组合与非法输入 |
 | deep | `deep-long-horizon` | 先 `plan` 再实现三个模块；判定同时检查计划是否全部 completed 与隐藏边界 |
-| deep | `deep-plan-execute` | 用 `plan_execute` 完成三步任务；用量按账本增量统计，包含规划器与执行器子代理 |
+| deep | `deep-plan-execute` | 用 `plan_execute` 完成三步任务；验收由编排器运行，用量按账本增量统计（含子代理） |
 
 **输出**：按任务聚合的通过数、平均轮数、实际用到的工具、tokens、成本、耗时；汇总 pass@k、平均 token/成本/轮数。评测调用计入当日预算账本。
 
