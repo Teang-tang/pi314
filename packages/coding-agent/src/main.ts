@@ -671,6 +671,12 @@ export async function main(args: string[], options?: MainOptions) {
 		process.exit(0);
 	}
 
+	// `-p/--print`：非交互执行一条消息后退出。不进入 TUI，因此可在管道/CI/无终端环境使用。
+	if (parsed.print) {
+		const { runPrintMode } = await import("./cli/print-mode.ts");
+		process.exit(await runPrintMode(parsed, cwd));
+	}
+
 	const appMode: AppMode = "interactive";
 
 	validateForkFlags(parsed);

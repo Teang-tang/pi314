@@ -113,6 +113,13 @@ npm run hydrate:model-data
 # 交互式 TUI
 npm run dev
 
+# 非交互：执行一条消息后退出（脚本 / CI / 无终端环境）
+npm run dev -- --model deepseek/deepseek-flash -p "看一下 packages 目录"
+
+# 评测（L3 端到端 + L2 轨迹回放）
+npm run eval -- --model deepseek/deepseek-flash
+npm run eval -- --replay .pi/sessions/xxx.jsonl
+
 # 飞书网关（需在 .env 配置 FEISHU_APP_ID/SECRET）
 npm run dev:feishu
 ```
