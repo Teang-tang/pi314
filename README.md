@@ -20,6 +20,7 @@
 - **网关**：飞书长连接网关，把 agent 变成"在 IM 里可用的个人助手"
 - **主动任务**：agent 自己把"每天早八点提醒我"写成定时任务（`schedule_push`），网关按 cron 触发并推送
 - **分层可扩展**：编排层 / 应用层 / 适配层分离，新能力以扩展、skill、MCP 接入，不进核心默认工具集。见 [docs/layers.md](docs/layers.md)
+- **子代理**：`delegate` 把有界子任务交给独立上下文，只回传结构化结论；profile 声明工具/模型/预算，并发与深度有硬上限。见 [docs/subagents.md](docs/subagents.md)
 
 ---
 

@@ -168,6 +168,10 @@ model 输出 toolCall
 
 长回复不再是一条 3000 字的长消息。[messages.ts](../packages/coding-agent/src/gateway/feishu/messages.ts) 的 `splitChatText` 按"空行 → 句子"分段，每段不超过 500 字，一条一段发出；代码块整体保留、不在内部切开；超过 10 段时把尾部合并，避免刷屏。
 
+## 7.3 子代理
+
+`delegate` 是编排层能力，主 agent 自己判断何时委派。子代理在独立 `Agent` 中运行，只把结构化结论带回主上下文；能力边界（工具白名单、模型、maxTurns、fresh/fork）由 `.pi/agents/*.md` 声明。并发上限 3、超时 120s、深度固定 1，写操作继承主会话审批门。完整设计见 [subagents.md](subagents.md)。
+
 ## 8. 安全边界
 
 | 层次 | 实现 |
