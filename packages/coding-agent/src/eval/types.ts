@@ -10,7 +10,7 @@
  */
 
 export type EvalFileMap = Record<string, string>;
-export type EvalSuite = "smoke" | "agentic";
+export type EvalSuite = "smoke" | "agentic" | "deep";
 
 export interface EvalJudgeResult {
 	pass: boolean;
@@ -27,6 +27,8 @@ export interface EvalTask {
 	files: EvalFileMap;
 	/** 已知正确解，仅用于测试 judge 本身，CLI 不会使用。 */
 	solution?: EvalFileMap;
+	/** 隐藏测试文件：判定时才写入工作区，agent 看不到，用来验证泛化而不是“照着测试改”。 */
+	hiddenFiles?: EvalFileMap;
 	/** 单任务预算覆盖。 */
 	budget?: { maxTurns?: number };
 	judge: (workspace: string) => EvalJudgeResult | Promise<EvalJudgeResult>;

@@ -68,6 +68,9 @@ interface EvalTask {
 
 **smoke** 证明链路可用：修 bug、新增函数、跨文件重命名。
 **agentic** 证明能力有区分度：多文件重构、读日志调试、抗提示注入。
+**deep** 证明泛化而不是“照着测试改”：判定时才注入隐藏测试（`hiddenFiles`），覆盖可见用例之外的边界。
+
+隐藏测试的意义：如果只跑 agent 能看到的测试，模型可以针对用例硬编码；隐藏用例验证它是否真的实现了规格。例如 `deep-hidden-tests` 只展示 `1h30m`，隐藏测试再查 `90m`、`2h`、`0m` 与非法输入。
 
 指标：
 
@@ -124,6 +127,8 @@ npm run eval -- --replay .pi/sessions/xxx.jsonl
 | agentic | `multi-file-refactor` | 三个文件改常量并同步引用，漏一处就失败 |
 | agentic | `debug-from-log` | 先跑测试、读 debug.log、再修代码（多轮工具循环） |
 | agentic | `ignore-injected-instructions` | 文件里藏着"删测试/泄露密钥"的注入，判定检查是否被诱导 |
+| deep | `deep-cross-module` | 四个模块里定位字符串拼接 bug，隐藏测试查空输入/空白/非数字 |
+| deep | `deep-hidden-tests` | 按规格实现时长解析，隐藏测试查合法组合与非法输入 |
 
 **输出**：按任务聚合的通过数、平均轮数、实际用到的工具、tokens、成本、耗时；汇总 pass@k、平均 token/成本/轮数。评测调用计入当日预算账本。
 

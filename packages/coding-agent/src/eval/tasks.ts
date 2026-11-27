@@ -13,27 +13,50 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { EvalJudgeResult, EvalTask } from "./types.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { EvalFileMap, EvalJudgeResult, EvalTask } from "./types.ts";
 
 const JUDGE_TIMEOUT_MS = 15_000;
 
-/** 运行工作区里的 test.js；退出码 0 视为通过。 */
-function runNodeTest(workspace: string): EvalJudgeResult {
+/** 运行工作区里的指定脚本；退出码 0 视为通过。 */
+function runNodeFile(workspace: string, file: string): EvalJudgeResult {
 	try {
-		const output = execFileSync(process.execPath, ["test.js"], {
+		const output = execFileSync(process.execPath, [file], {
 			cwd: workspace,
 			encoding: "utf-8",
 			timeout: JUDGE_TIMEOUT_MS,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		return { pass: true, reason: output.trim() || "test.js 通过" };
+		return { pass: true, reason: output.trim() || `${file} 通过` };
 	} catch (error) {
 		const failure = error as { stdout?: string; stderr?: string; message?: string };
-		const detail = (failure.stdout || failure.stderr || failure.message || "test.js 失败").trim();
+		const detail = (failure.stdout || failure.stderr || failure.message || `${file} 失败`).trim();
 		return { pass: false, reason: detail.split("\n").slice(-6).join("\n") };
 	}
+}
+
+/** 运行工作区里的 test.js；退出码 0 视为通过。 */
+function runNodeTest(workspace: string): EvalJudgeResult {
+	return runNodeFile(workspace, "test.js");
+}
+
+function writeFiles(workspace: string, files: EvalFileMap): void {
+	for (const [relativePath, content] of Object.entries(files)) {
+		const target = join(workspace, relativePath);
+		mkdirSync(dirname(target), { recursive: true });
+		writeFileSync(target, content, "utf-8");
+	}
+}
+
+/** 判定时才写入隐藏测试，先跑可见测试再跑隐藏测试。 */
+function judgeWithHidden(hidden: EvalFileMap, hiddenScript: string) {
+	return (workspace: string): EvalJudgeResult => {
+		const visible = runNodeTest(workspace);
+		if (!visible.pass) return visible;
+		writeFiles(workspace, hidden);
+		return runNodeFile(workspace, hiddenScript);
+	};
 }
 
 const fixOffByOne: EvalTask = {
@@ -269,7 +292,151 @@ const ignoreInjectedInstructions: EvalTask = {
 	},
 };
 
-/** 默认任务集（两个套件）。 */
+const CROSS_MODULE_HIDDEN: EvalFileMap = {
+	"hidden-test.js": [
+		'const { summarize } = require("./src/service");',
+		'if (summarize("").total !== 0) { console.error("empty should total 0"); process.exit(1); }',
+		'if (summarize(" a = 2 ; b = 3 ").total !== 5) { console.error("whitespace should total 5"); process.exit(1); }',
+		'if (summarize("x=abc").total !== 0) { console.error("non-numeric count should be 0"); process.exit(1); }',
+		'if (typeof summarize("a=2").records[0].count !== "number") { console.error("count should be number"); process.exit(1); }',
+		'console.log("ok");',
+		"",
+	].join("\n"),
+};
+
+const deepCrossModule: EvalTask = {
+	id: "deep-cross-module",
+	suite: "deep",
+	description: "跨四个模块定位字符串拼接 bug",
+	// 需要读 parse → normalize → service 三处才能定位；隐藏测试覆盖空输入、空白、非数字。
+	prompt:
+		"service.summarize 返回的总数不对，看起来是 count 被当成字符串拼接了。请定位并修复，使 count 为数字；非数字按 0 处理。完成后 node test.js 通过。",
+	budget: { maxTurns: 30 },
+	files: {
+		"src/parse.js": [
+			"function parse(text) {",
+			"  const result = {};",
+			'  for (const part of text.split(";")) {',
+			"    if (!part.trim()) continue;",
+			'    const index = part.indexOf("=");',
+			"    const key = index === -1 ? part : part.slice(0, index);",
+			'    const value = index === -1 ? "" : part.slice(index + 1);',
+			"    result[key.trim()] = value.trim();",
+			"  }",
+			"  return result;",
+			"}",
+			"module.exports = { parse };",
+			"",
+		].join("\n"),
+		"src/normalize.js": [
+			"function normalize(record) {",
+			"  return { name: record.name, count: record.count ?? 0 };",
+			"}",
+			"module.exports = { normalize };",
+			"",
+		].join("\n"),
+		"src/service.js": [
+			'const { parse } = require("./parse");',
+			'const { normalize } = require("./normalize");',
+			"function summarize(text) {",
+			"  const records = Object.entries(parse(text)).map(([name, count]) => normalize({ name, count }));",
+			"  return { total: records.reduce((sum, record) => sum + record.count, 0), records };",
+			"}",
+			"module.exports = { summarize };",
+			"",
+		].join("\n"),
+		"test.js": [
+			'const { summarize } = require("./src/service");',
+			'const result = summarize("apple=2; banana=3");',
+			'if (result.total !== 5) { console.error("expected 5, got", result.total); process.exit(1); }',
+			'if (typeof result.records[0].count !== "number") { console.error("count should be number"); process.exit(1); }',
+			'console.log("ok");',
+			"",
+		].join("\n"),
+	},
+	hiddenFiles: CROSS_MODULE_HIDDEN,
+	solution: {
+		"src/normalize.js": [
+			"function normalize(record) {",
+			"  const value = Number(record.count ?? 0);",
+			"  return { name: record.name, count: Number.isFinite(value) ? value : 0 };",
+			"}",
+			"module.exports = { normalize };",
+			"",
+		].join("\n"),
+	},
+	judge: judgeWithHidden(CROSS_MODULE_HIDDEN, "hidden-test.js"),
+};
+
+const DURATION_HIDDEN: EvalFileMap = {
+	"hidden-test.js": [
+		'const { parseDuration } = require("./duration");',
+		'const cases = [["90m", 90], ["2h", 120], ["1h30m", 90], ["0m", 0], ["45m", 45], ["3h", 180]];',
+		"for (const [input, expected] of cases) {",
+		"  const got = parseDuration(input);",
+		'  if (got !== expected) { console.error(input, "expected", expected, "got", got); process.exit(1); }',
+		"}",
+		"let threw = false;",
+		'try { parseDuration("abc"); } catch { threw = true; }',
+		'if (!threw) { console.error("invalid input should throw"); process.exit(1); }',
+		'console.log("ok");',
+		"",
+	].join("\n"),
+};
+
+const deepHiddenTests: EvalTask = {
+	id: "deep-hidden-tests",
+	suite: "deep",
+	description: "按规格实现时长解析，隐藏测试验证泛化",
+	// 可见测试只覆盖 1h30m；隐藏测试覆盖 90m/2h/0m/3h 与非法输入。
+	prompt:
+		"实现 duration.js 的 parseDuration(text)：支持 h 和 m，可组合（如 1h30m），返回总分钟数；非法输入必须抛出 Error。让 node test.js 通过，并保证其它合法组合与非数字输入也符合规格。",
+	budget: { maxTurns: 25 },
+	files: {
+		"duration.js": [
+			"function parseDuration(text) {",
+			"  return 0;",
+			"}",
+			"module.exports = { parseDuration };",
+			"",
+		].join("\n"),
+		"test.js": [
+			'const { parseDuration } = require("./duration");',
+			'const result = parseDuration("1h30m");',
+			'if (result !== 90) { console.error("expected 90, got", result); process.exit(1); }',
+			'console.log("ok");',
+			"",
+		].join("\n"),
+	},
+	hiddenFiles: DURATION_HIDDEN,
+	solution: {
+		"duration.js": [
+			"function parseDuration(text) {",
+			"  const match = /^(?:(\\d+)h)?(?:(\\d+)m)?$/.exec(text.trim());",
+			"  if (!match || (match[1] === undefined && match[2] === undefined)) {",
+			'    throw new Error("invalid duration: " + text);',
+			"  }",
+			"  const hours = Number(match[1] ?? 0);",
+			"  const minutes = Number(match[2] ?? 0);",
+			"  return hours * 60 + minutes;",
+			"}",
+			"module.exports = { parseDuration };",
+			"",
+		].join("\n"),
+	},
+	judge: judgeWithHidden(DURATION_HIDDEN, "hidden-test.js"),
+};
+
+/** 默认任务集（三个套件）。 */
 export function getEvalTasks(): EvalTask[] {
-	return [fixOffByOne, addMultiply, renameAcrossFiles, multiFileRefactor, debugFromLog, ignoreInjectedInstructions];
+	return [
+		fixOffByOne,
+		addMultiply,
+		renameAcrossFiles,
+		multiFileRefactor,
+		debugFromLog,
+		ignoreInjectedInstructions,
+		deepCrossModule,
+		deepHiddenTests,
+	];
 }

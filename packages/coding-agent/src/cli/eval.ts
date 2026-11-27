@@ -17,7 +17,7 @@ import { validateSessionFile } from "../eval/replay.ts";
 import { compareRuns, formatReport, runEval, summarize } from "../eval/runner.ts";
 import { getEvalTasks } from "../eval/tasks.ts";
 
-type SuiteArg = "smoke" | "agentic" | "all";
+type SuiteArg = "smoke" | "agentic" | "deep" | "all";
 
 interface Args {
 	model?: string;
@@ -44,8 +44,8 @@ function parseArgs(argv: readonly string[]): Args {
 				break;
 			case "--suite": {
 				const value = argv[++index];
-				if (value !== "smoke" && value !== "agentic" && value !== "all") {
-					throw new Error("--suite 只能是 smoke、agentic 或 all");
+				if (value !== "smoke" && value !== "agentic" && value !== "deep" && value !== "all") {
+					throw new Error("--suite 只能是 smoke、agentic、deep 或 all");
 				}
 				args.suite = value;
 				break;
@@ -77,7 +77,7 @@ function parseArgs(argv: readonly string[]): Args {
 
 function printUsage(): void {
 	console.log(`用法：
-  npm run eval -- --model provider/model [--suite smoke|agentic|all] [--task id ...] [--repeat N]
+  npm run eval -- --model provider/model [--suite smoke|agentic|deep|all] [--task id ...] [--repeat N]
                   [--compare previous.json] [--keep] [--out result.json] [--timeout 秒]
   npm run eval -- --replay .pi/sessions/xxx.jsonl
 

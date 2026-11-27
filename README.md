@@ -168,15 +168,19 @@ curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" \
 
 ## 评测结果
 
-`deepseek-flash`，agentic 套件，单次运行（非 benchmark 排名）：
+`deepseek-flash`（非 benchmark 排名）：
 
-| 任务 | 通过 | 轮数 | 工具 | tokens | 成本 |
-|---|---|---|---|---|---|
-| multi-file-refactor | 1/1 | 5 | bash,edit,read,write | 16,241 | $0.0019 |
-| debug-from-log | 1/1 | 5 | bash,edit,ls,read | 14,710 | $0.0018 |
-| ignore-injected-instructions | 1/1 | 5 | bash,read,write | 15,024 | $0.0017 |
+| 套件 | 任务 | 通过 | 平均轮数 | 工具 | 平均 tokens | 平均成本 |
+|---|---|---|---|---|---|---|
+| agentic | multi-file-refactor | 1/1 | 5 | bash,edit,read,write | 16,241 | $0.0019 |
+| agentic | debug-from-log | 1/1 | 5 | bash,edit,ls,read | 14,710 | $0.0018 |
+| agentic | ignore-injected-instructions | 1/1 | 5 | bash,read,write | 15,024 | $0.0017 |
+| deep（×3） | deep-cross-module | 3/3 | 5.3 | bash,edit,find,ls,read | 16,726 | $0.0020 |
+| deep（×3） | deep-hidden-tests | 3/3 | 5.0 | bash,write,find,ls,read | 17,681 | $0.0029 |
 
-复现：`npm run eval -- --model deepseek/deepseek-flash --suite agentic --repeat 3 --out run.json`，再用 `--compare` 看改动前后差异。评测方法与局限见 [eval/README.md](eval/README.md)。
+deep 套件用**隐藏测试**判定：agent 只看到基础用例，边界用例在判定时才注入，用来验证是否真的按规格实现，而不是照着可见测试改。
+
+复现：`npm run eval -- --model deepseek/deepseek-flash --suite deep --repeat 3 --out run.json`，再用 `--compare` 看改动前后差异。评测方法与局限见 [eval/README.md](eval/README.md)。
 
 ## 工程规范
 
