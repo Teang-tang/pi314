@@ -183,6 +183,8 @@ async function runLoop(
 	let explicitContinuation = false;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
+	// 已完成的模型响应轮数，配合 maxTurns 作为循环守卫
+	let turnCount = 0;
 
 	// Outer loop: continues when queued follow-up messages arrive after agent would stop
 	while (true) {
@@ -190,6 +192,13 @@ async function runLoop(
 
 		// Inner loop: process tool calls and steering messages
 		while (hasMoreToolCalls || pendingMessages.length > 0) {
+			// 循环守卫：达到最大轮数上限时停止请求模型，防止陷入无限循环
+			if (config.maxTurns !== undefined && turnCount >= config.maxTurns) {
+				hasMoreToolCalls = false;
+				pendingMessages = [];
+				break;
+			}
+			turnCount++;
 			let preparedMessages: AgentMessage[] = [];
 			if (lastCompletedTurn) {
 				const nextTurnSnapshot = await config.prepareNextTurn?.(lastCompletedTurn);
@@ -305,6 +314,11 @@ async function runLoop(
 			if (hasMoreToolCalls || pendingMessages.length > 0) {
 				explicitContinuation = false;
 			}
+		}
+
+		// 循环守卫：达到最大轮数上限时结束 run，不再处理 follow-up
+		if (config.maxTurns !== undefined && turnCount >= config.maxTurns) {
+			break;
 		}
 
 		// Agent would stop here. Check for follow-up messages.

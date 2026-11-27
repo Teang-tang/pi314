@@ -317,6 +317,12 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	toolExecution?: ToolExecutionMode;
 
 	/**
+	 * 循环守卫：一个 run 内允许的模型响应轮数上限。达到上限后 agent 停止请求模型并结束，
+	 * 不再处理 follow-up。未设置时不设限（靠 finishTurn / terminate / 模型自行停止终止）。
+	 */
+	maxTurns?: number;
+
+	/**
 	 * Called before a tool is executed, after arguments have been validated.
 	 *
 	 * Return `{ block: true }` to prevent execution. The loop emits an error tool result instead.

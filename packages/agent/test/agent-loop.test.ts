@@ -193,4 +193,56 @@ describe("agent loop 事件序列", () => {
 		expect(events).toContain("tool_execution_end");
 		expect(toolEndErrors).toEqual([true]); // 结果标记为错误，回灌给模型重发
 	});
+
+	it("maxTurns 循环守卫在达到轮数上限后强制结束", async () => {
+		let callCount = 0;
+		const echo = {
+			name: "echo",
+			label: "Echo",
+			description: "echo",
+			parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+			execute: async () => ({ content: [{ type: "text" as const, text: "x" }], details: {} }),
+		};
+
+		// 模型每次都返回 toolCall，若无守卫会无限循环
+		const streamFn: StreamFn = async () => {
+			const stream = createAssistantMessageEventStream();
+			callCount++;
+			const message = {
+				role: "assistant" as const,
+				content: [{ type: "toolCall" as const, id: `c${callCount}`, name: "echo", arguments: { text: "x" } }],
+				api: "unknown" as const,
+				provider: "unknown" as const,
+				model: "test-model",
+				usage: EMPTY_USAGE,
+				stopReason: "toolUse" as const,
+				timestamp: Date.now(),
+			};
+			stream.push({ type: "done", reason: "toolUse", message });
+			stream.end(message);
+			return stream;
+		};
+
+		const events: string[] = [];
+		await runAgentLoop(
+			[{ role: "user", content: [{ type: "text", text: "go" }], timestamp: 0 }],
+			{ messages: [], tools: [echo] },
+			{
+				model,
+				maxTurns: 3,
+				convertToLlm: (msgs) =>
+					msgs.filter(
+						(m) => m.role === "system" || m.role === "user" || m.role === "assistant" || m.role === "toolResult",
+					),
+			},
+			async (event) => {
+				events.push(event.type);
+			},
+			undefined,
+			streamFn,
+		);
+
+		expect(callCount).toBe(3); // 3 轮后守卫强制结束，不再请求模型
+		expect(events[events.length - 1]).toBe("agent_end");
+	});
 });
