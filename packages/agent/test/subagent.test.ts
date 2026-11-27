@@ -107,4 +107,71 @@ describe("runSubagent 上下文隔离", () => {
 		expect(result.toolCalls).toBe(0);
 		expect(result.messages.length).toBe(0); // 已中止 → 不产生任何轨迹
 	});
+
+	it("maxTurns 会强制结束失控子任务", async () => {
+		const echo = {
+			name: "echo",
+			label: "Echo",
+			description: "echo",
+			parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+			execute: async () => ({ content: [{ type: "text" as const, text: "x" }], details: {} }),
+		};
+		let rounds = 0;
+		const streamFn: StreamFn = async () => {
+			const stream = createAssistantMessageEventStream();
+			rounds++;
+			const message = {
+				role: "assistant" as const,
+				content: [{ type: "toolCall" as const, id: `c${rounds}`, name: "echo", arguments: { text: "x" } }],
+				api: "unknown" as const,
+				provider: "unknown" as const,
+				model: "test-model",
+				usage: EMPTY_USAGE,
+				stopReason: "toolUse" as const,
+				timestamp: Date.now(),
+			};
+			stream.push({ type: "done", reason: "toolUse", message });
+			stream.end(message);
+			return stream;
+		};
+
+		const result = await runSubagent("一直做", { model, streamFn, tools: [echo], maxTurns: 2 });
+		expect(rounds).toBe(2);
+		expect(result.turns).toBe(2);
+		expect(result.toolCalls).toBe(2);
+	});
+
+	it("汇总所有轮次的 usage", async () => {
+		const usage = (input: number, output: number): Usage => ({
+			input,
+			output,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: input + output,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		});
+		let round = 0;
+		const streamFn: StreamFn = async () => {
+			const stream = createAssistantMessageEventStream();
+			round++;
+			const message = {
+				role: "assistant" as const,
+				content: [{ type: "text" as const, text: round === 1 ? "继续" : "完成" }],
+				api: "unknown" as const,
+				provider: "unknown" as const,
+				model: "test-model",
+				usage: usage(round * 10, round * 5),
+				stopReason: "stop" as const,
+				timestamp: Date.now(),
+			};
+			stream.push({ type: "done", reason: "stop", message });
+			stream.end(message);
+			return stream;
+		};
+
+		const result = await runSubagent("跑两轮", { model, streamFn, maxTurns: 2 });
+		expect(result.usage.input).toBe(10);
+		expect(result.usage.output).toBe(5);
+		expect(result.usage.totalTokens).toBe(15);
+	});
 });
