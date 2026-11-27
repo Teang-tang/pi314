@@ -8,6 +8,8 @@
 - 每个飞书会话对应一个持久化的 pi 会话（映射存于 `.pi/gateway/feishu-sessions.json`）。
 - 收到消息后立刻返回（满足飞书 3 秒 ack 窗口），agent 的工作在后台队列里串行执行。
 - 关键防护：消息去重、自回声过滤、单实例锁、危险操作确认门、open_id 白名单。
+- 主动任务：agent 通过 `schedule_push` 把「每天早八点提醒我」写进 `.pi/proactive.json`，网关按 cron 触发并推送。
+- 消息形态：长回复按「空行 → 句子」拆成多条短消息（每段 ≤ 500 字），代码块不切开。
 
 ## 前置条件
 
@@ -28,8 +30,22 @@
 | `FEISHU_IMAGE_MODE` | 图片处理：`auto` / `native` / `vlm` / `ocr` | `auto` |
 | `VISION_API_URL` / `VISION_MODEL` / `VISION_API_KEY` | 视觉模型（把图片转文字），`VISION_API_KEY` 留空则复用 `EMBEDDING_API_KEY` | SiliconFlow / Qwen3-VL-8B |
 | `FEISHU_OCR_LANGS` | 本地 OCR 语言包（视觉模型不可用时兜底） | `chi_sim+eng` |
+| `FEISHU_PROACTIVE_CHAT_ID` | 主动任务发往哪个会话；留空则用最近的飞书会话 | 空 |
 
 首次运行留空 `FEISHU_ALLOWED_OPEN_IDS`，给机器人发一条消息，它会回复你的 open_id，把它填进去再重启即可。
+
+## 主动任务
+
+网关默认只被动响应。要让它按你说的节奏主动推送，不需要改代码：
+
+1. 用户在飞书里说「每天早上八点提醒我今天的日程」
+2. agent 调用 `schedule_push`，把自然语言换算成 cron（`0 8 * * *`）
+3. 任务写入 `.pi/proactive.json`，网关里的 `ProactiveScheduler` 每 30 秒检查一次
+4. 命中时把任务包装成一个用户轮次交给 agent，结果发回原会话
+
+一次性任务（「明天下午三点提醒我」）用 `at` 的 ISO 时间，触发后自动停用。用 `list_pushes` 查看、`cancel_push` 取消。这部分实现位于 [`core/proactive/`](../../core/proactive/)。
+
+设计取舍：调度器只负责「什么时候触发」，不关心消息怎么发；任务持久化在文件里，网关重启后继续有效。
 
 ## 运行
 
@@ -60,6 +76,8 @@ npm run service:uninstall
 
 「本次运行允许 / 允许全部」的放行状态只存在当前网关进程内存里，重启即失效——不是持久化的会话级授权。
 
+`FEISHU_CONFIRM_TOOLS` 留空表示**任何工具都不再确认**，包括 `rm -rf`：此时整条确认链和被它调用的危险命令启发式都不生效。这只适合单人、可信、且能接受误操作的场景；默认值 `bash,powershell` 是更稳的选择，两者可以随时切换，无需改代码。
+
 如果飞书账号或机器人被入侵，攻击者理论上能拿到本机 shell。**不要把这个网关暴露给不信任的人，别在 `FEISHU_ALLOWED_OPEN_IDS` 里放不熟的人。** 更稳的做法是把 `bash`/`powershell` 也设成「一律确认」，或只开放只读工具。
 
 ## 目录结构
@@ -76,6 +94,7 @@ npm run service:uninstall
 | `lock.ts` | 单实例锁 |
 | `seen.ts` | 消息去重（持久化） |
 | `vision.ts` / `ocr.ts` | 图片转文字（视觉模型 / 本地 OCR） |
+| `../../core/proactive/*` | 主动任务：cron、任务存储、调度器、agent 工具 |
 
 ## 测试
 
