@@ -96,6 +96,9 @@ export interface CreateAgentSessionOptions {
 	/** Resource loader. When omitted, DefaultResourceLoader is used. */
 	resourceLoader?: ResourceLoader;
 
+	/** 渠道/宿主附加的系统提示，追加在 APPEND_SYSTEM 之后（例如飞书的回复形态）。 */
+	appendSystemPrompt?: string;
+
 	/** Session manager. Default: SessionManager.create(cwd) */
 	sessionManager?: SessionManager;
 
@@ -459,6 +462,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		cwd,
 		scopedModels: options.scopedModels,
 		resourceLoader,
+		appendSystemPrompt: options.appendSystemPrompt,
 		customTools: options.customTools,
 		modelRuntime,
 		cacheWarmer,

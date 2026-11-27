@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { CONFIG_DIR_NAME } from "../../config.ts";
+import { checkBudget, formatBudgetStatus } from "../../core/cost/usage-ledger.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
 import { ProactiveScheduler } from "../../extensions/proactive/scheduler.ts";
 import { type ProactiveJob, readJobs } from "../../extensions/proactive/store.ts";
@@ -25,6 +26,9 @@ import { SeenMessageIds } from "./seen.ts";
 type FeishuMessageEvent = Parameters<NonNullable<Lark.EventHandles["im.message.receive_v1"]>>[0];
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/** 停止指令；「取消」在有待确认操作时表示拒绝，没有时表示停止，所以单独判断。 */
+const STOP_COMMANDS = new Set(["/stop", "停止", "停下", "中止"]);
 
 /** Download an image message and turn it into an `ImageContent` for the model. */
 async function downloadImage(client: Lark.Client, messageId: string, fileKey: string): Promise<ImageContent> {
@@ -180,6 +184,18 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 				message.chat_id,
 				`未授权：你的 open_id 是 ${openId ?? "(未知)"}。把它加入 .env 的 FEISHU_ALLOWED_OPEN_IDS 后重启网关。`,
 			).catch(() => {});
+			return;
+		}
+
+		const command = text.trim().toLowerCase();
+		if (STOP_COMMANDS.has(command) || (command === "取消" && !approvals.has(message.chat_id))) {
+			bridge.settleApproval(message.chat_id, false);
+			const stopped = bridge.abort(message.chat_id);
+			void sendText(message.chat_id, stopped ? "已请求停止当前任务。" : "当前没有正在执行的任务。").catch(() => {});
+			return;
+		}
+		if (command === "/cost" || command === "用量") {
+			void sendText(message.chat_id, formatBudgetStatus(checkBudget(config.cwd))).catch(() => {});
 			return;
 		}
 

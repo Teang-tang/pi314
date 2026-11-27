@@ -48,6 +48,7 @@ plans/
 .pi/memory/
 .pi/sessions/
 .pi/subagents/
+.pi/usage/
 .pi/gateway/
 .pi/ocr/
 .pi/logs/

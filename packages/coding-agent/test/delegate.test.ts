@@ -82,6 +82,12 @@ describe("delegate 工具", () => {
 		).rejects.toThrow(/未知子代理 profile/);
 	});
 
+	it("父任务已取消时不启动子代理", async () => {
+		await expect(
+			createTool().execute("t", { task: "x", agent: "explore" }, AbortSignal.abort(), undefined, undefined as never),
+		).rejects.toThrow(/已取消/);
+	});
+
 	it("无法解析的模型报错", async () => {
 		await expect(
 			createTool().execute(

@@ -80,6 +80,7 @@ import {
 	prepareCompaction,
 	shouldCompact,
 } from "./compaction/index.ts";
+import { checkBudget, recordUsage } from "./cost/usage-ledger.ts";
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "./defaults.ts";
 import { exportSessionToHtml, type ToolHtmlRenderer } from "./export-html/index.ts";
 import { createToolHtmlRenderer } from "./export-html/tool-renderer.ts";
@@ -276,6 +277,8 @@ export interface AgentSessionConfig {
 	scopedModels?: Array<{ model: Model<any>; thinkingLevel?: ThinkingLevel }>;
 	/** Resource loader for extensions, skills, prompts, themes, context files, and system prompt */
 	resourceLoader: ResourceLoader;
+	/** 渠道/宿主附加的系统提示，追加在资源加载器的 APPEND_SYSTEM 之后（例如飞书的回复形态）。 */
+	appendSystemPrompt?: string;
 	/** SDK custom tools registered outside extensions */
 	customTools?: ToolDefinition[];
 	/** Canonical model/auth runtime used by coding-agent internals. */
@@ -471,6 +474,8 @@ export class AgentSession {
 	private readonly _deferredSettledActions: Array<() => Promise<void>> = [];
 
 	private _resourceLoader: ResourceLoader;
+	/** 渠道/宿主附加的系统提示（例如飞书回复形态）。 */
+	private _extraAppendSystemPrompt: string;
 	private _customTools: ToolDefinition[];
 	private _baseToolDefinitions: Map<string, ToolDefinition> = new Map();
 	private _cwd: string;
@@ -529,6 +534,7 @@ export class AgentSession {
 		this.settingsManager = config.settingsManager;
 		this._scopedModels = config.scopedModels ?? [];
 		this._resourceLoader = config.resourceLoader;
+		this._extraAppendSystemPrompt = config.appendSystemPrompt?.trim() ?? "";
 		this._customTools = config.customTools ?? [];
 		this._cwd = config.cwd;
 		this._modelRuntime = config.modelRuntime;
@@ -958,6 +964,13 @@ export class AgentSession {
 			this._boundaryDispatchedMessages.add(turn.message);
 			const extensionContinue = await this._dispatchTurnEndBoundary(turn.message, turn.toolResults);
 			const previousDecision = await previousFinishTurn?.(turn, signal);
+
+			// 每轮结束立即记账；超限则结束本次 run，不再让工具循环继续烧预算。
+			if (turn.message.role === "assistant" && turn.message.usage) {
+				recordUsage(turn.message.usage, this._cwd);
+				if (checkBudget(this._cwd).exceeded) return { action: "end" };
+			}
+
 			if (previousDecision?.action === "end") return previousDecision;
 			if (extensionContinue || previousDecision?.action === "continue") return { action: "continue" };
 			return undefined;
@@ -1810,7 +1823,9 @@ export class AgentSession {
 
 		const loaderSystemPrompt = this._resourceLoader.getSystemPrompt();
 		const loaderAppendSystemPrompt = this._resourceLoader.getAppendSystemPrompt();
-		const appendSystemPrompt = loaderAppendSystemPrompt.length > 0 ? loaderAppendSystemPrompt.join("\n\n") : "";
+		const appendSystemPrompt = [...loaderAppendSystemPrompt, this._extraAppendSystemPrompt]
+			.filter((entry) => entry.length > 0)
+			.join("\n\n");
 		const loadedSkills = this._resourceLoader.getSkills().skills;
 		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
 
@@ -2199,6 +2214,14 @@ export class AgentSession {
 		if (this._compactionAbortController !== undefined || this._branchSummaryAbortController !== undefined) {
 			throw new Error(
 				"Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.",
+			);
+		}
+
+		// 预算闸门：超限时不再发起新的模型请求，避免一次失控把当日额度烧穿。
+		const budget = checkBudget(this._cwd);
+		if (budget.exceeded) {
+			throw new Error(
+				`今日${budget.exceeded === "tokens" ? " token " : "成本"}预算已用完。调高 PI_DAILY_TOKEN_BUDGET / PI_DAILY_COST_BUDGET，或明天再试。`,
 			);
 		}
 
@@ -4439,6 +4462,11 @@ export class AgentSession {
 			cost: usageTotals.cost,
 			contextUsage: this.getContextUsage(),
 		};
+	}
+
+	/** 今日用量与预算状态，供网关 /cost 等入口展示。 */
+	getBudgetStatus(): ReturnType<typeof checkBudget> {
+		return checkBudget(this._cwd);
 	}
 
 	getContextUsage(): ContextUsage | undefined {

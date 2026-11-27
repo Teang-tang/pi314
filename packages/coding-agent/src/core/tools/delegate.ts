@@ -27,6 +27,7 @@ import { CONFIG_DIR_NAME } from "../../config.ts";
 import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
 import { type AgentProfile, formatProfilesForDescription, loadAgentProfiles } from "../agents/profiles.ts";
 import { estimateTokens } from "../compaction/compaction.ts";
+import { recordUsage } from "../cost/usage-ledger.ts";
 import type { ToolDefinition } from "../extensions/types.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -181,7 +182,8 @@ export function createDelegateToolDefinition(
 		description: buildDescription(profiles, limit),
 		parameters: delegateSchema,
 		outputSchema: delegateOutputSchema,
-		execute: async (_toolCallId, params) => {
+		execute: async (_toolCallId, params, signal) => {
+			if (signal?.aborted) throw new Error("操作已取消");
 			const profileName = params.agent?.trim() || "explore";
 			const profile = profileByName.get(profileName);
 			if (!profile) {
@@ -226,8 +228,11 @@ export function createDelegateToolDefinition(
 					convertToLlm: options.convertToLlm,
 					beforeToolCall: options.beforeToolCall,
 					afterToolCall: options.afterToolCall,
+					signal,
 				});
 
+				// 子代理成本计入同一本日账，避免委派成为预算外的开销。
+				recordUsage(result.usage, options.cwd);
 				const tracePath = writeTrace(options.cwd, profile, model, params.task, result);
 
 				const status = result.timedOut
