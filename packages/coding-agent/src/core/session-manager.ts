@@ -31,6 +31,7 @@ import { createInterface } from "readline";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, CONFIG_DIR_NAME, getSessionsDir } from "../config.ts";
 import { normalizePath, pathsEqual, resolvePath } from "../utils/paths.ts";
+import { acquireWriterLock, type WriterLock } from "../utils/writer-lock.ts";
 import {
 	type BashExecutionMessage,
 	type CustomMessage,
@@ -38,6 +39,7 @@ import {
 	createCompactionSummaryMessage,
 	createCustomMessage,
 } from "./messages.ts";
+import { pruneSessions, readSessionRetentionSettings } from "./session-retention.ts";
 export const CURRENT_SESSION_VERSION = 3;
 
 export interface SessionHeader {
@@ -991,9 +993,27 @@ async function listSessionsFromDir(
  * Use buildSessionContext() to get the resolved message list for the LLM, which
  * handles compaction summaries and follows the path from root to current leaf.
  */
+/** 打开/创建会话后按保留策略清理历史文件；任何失败都不影响会话可用。 */
+function pruneAfterOpen(manager: SessionManager): void {
+	try {
+		const settings = readSessionRetentionSettings();
+		if (!settings.enabled) return;
+		const file = manager.getSessionFile();
+		pruneSessions(manager.getSessionDir(), {
+			keep: settings.keep,
+			maxAgeDays: settings.maxAgeDays,
+			protectedPaths: file ? [file] : [],
+		});
+	} catch {
+		// 清理是维护动作，失败不影响会话。
+	}
+}
+
 export class SessionManager {
 	private sessionId: string = "";
 	private sessionFile: string | undefined;
+	/** 单写者锁：同一会话文件同时只允许一个进程写。 */
+	private writerLock?: WriterLock;
 	private sessionDir: string;
 	private cwd: string;
 	private persist: boolean;
@@ -1049,6 +1069,7 @@ export class SessionManager {
 				this.sessionFile = explicitPath;
 				this._rewriteFile();
 				this.flushed = true;
+				this.lockCurrentSessionFile();
 				return;
 			}
 
@@ -1059,6 +1080,7 @@ export class SessionManager {
 			this.newSession();
 			this.sessionFile = explicitPath; // preserve explicit path from --session flag
 		}
+		this.lockCurrentSessionFile();
 	}
 
 	newSession(options?: NewSessionOptions): string | undefined {
@@ -1085,8 +1107,30 @@ export class SessionManager {
 		if (this.persist) {
 			const fileTimestamp = timestamp.replace(/[:.]/g, "-");
 			this.sessionFile = join(this.getSessionDir(), `${fileTimestamp}_${this.sessionId}.jsonl`);
+			this.lockCurrentSessionFile();
 		}
 		return this.sessionFile;
+	}
+
+	/**
+	 * 切换/新建会话文件后重新取锁。旧锁先释放，避免 /new、resume、fork 时自锁。
+	 * 另一个存活进程持有时直接抛错，调用方应提示用户关闭会话或换一个。
+	 */
+	private lockCurrentSessionFile(): void {
+		this.writerLock?.release();
+		this.writerLock = undefined;
+		if (!this.persist || !this.sessionFile) return;
+		const lock = acquireWriterLock(this.sessionFile);
+		if (!lock) {
+			throw new Error(`会话正在被另一个进程使用：${this.sessionFile}。请先关闭那个进程，或换一个会话。`);
+		}
+		this.writerLock = lock;
+	}
+
+	/** 释放单写者锁；幂等。 */
+	close(): void {
+		this.writerLock?.release();
+		this.writerLock = undefined;
 	}
 
 	private _loadEntries(entries: FileEntry[], options?: NewSessionOptions): void {
@@ -1771,7 +1815,9 @@ export class SessionManager {
 	 */
 	static create(cwd: string, sessionDir?: string, options?: NewSessionOptions): SessionManager {
 		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
-		return new SessionManager(cwd, dir, undefined, true, options);
+		const manager = new SessionManager(cwd, dir, undefined, true, options);
+		pruneAfterOpen(manager);
+		return manager;
 	}
 
 	/**
@@ -1799,7 +1845,9 @@ export class SessionManager {
 		const cwd = cwdOverride ?? (header ? getSessionHeaderCwd(header) : undefined) ?? process.cwd();
 		// If no sessionDir provided, derive from file's parent directory
 		const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, "..");
-		return new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
+		const manager = new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
+		pruneAfterOpen(manager);
+		return manager;
 	}
 
 	/**
@@ -1811,10 +1859,11 @@ export class SessionManager {
 		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
 		const filterCwd = sessionDir !== undefined && !pathsEqual(dir, getDefaultSessionDirPath(cwd));
 		const mostRecent = findMostRecentSession(dir, filterCwd ? cwd : undefined);
-		if (mostRecent) {
-			return new SessionManager(cwd, dir, mostRecent, true);
-		}
-		return new SessionManager(cwd, dir, undefined, true);
+		const manager = mostRecent
+			? new SessionManager(cwd, dir, mostRecent, true)
+			: new SessionManager(cwd, dir, undefined, true);
+		pruneAfterOpen(manager);
+		return manager;
 	}
 
 	/** Create an in-memory session (no file persistence), optionally from entries held outside the filesystem. */

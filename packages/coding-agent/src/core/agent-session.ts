@@ -1515,6 +1515,8 @@ export class AgentSession {
 			this._cacheWarmer.onWarmed = undefined;
 			this._cacheWarmer.cancel();
 		}
+		// 释放会话单写者锁，让另一个进程可以接管。
+		this.sessionManager.close();
 		cleanupSessionResources(this.sessionId);
 	}
 
