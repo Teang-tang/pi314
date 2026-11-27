@@ -553,6 +553,20 @@ const deepLongHorizon: EvalTask = {
 	judge: judgeLongHorizon,
 };
 
+const deepPlanExecute: EvalTask = {
+	id: "deep-plan-execute",
+	suite: "deep",
+	description: "用 Plan-and-Execute 完成三步任务",
+	prompt:
+		"使用 plan_execute 工具完成：实现 filter.js 的 filterItems(items, minQty)（保留 qty >= minQty）与 summary.js 的 summarize(items)（sum(qty*price)，四舍五入两位小数），让 node test.js 通过。规划至少 3 步，每步给可运行的验收命令。",
+	budget: { maxTurns: 20 },
+	files: deepLongHorizon.files,
+	hiddenFiles: LONG_HORIZON_HIDDEN,
+	selfTestSetup: deepLongHorizon.selfTestSetup,
+	solution: deepLongHorizon.solution,
+	judge: judgeLongHorizon,
+};
+
 /** 默认任务集（三个套件）。 */
 export function getEvalTasks(): EvalTask[] {
 	return [
@@ -565,5 +579,6 @@ export function getEvalTasks(): EvalTask[] {
 		deepCrossModule,
 		deepHiddenTests,
 		deepLongHorizon,
+		deepPlanExecute,
 	];
 }

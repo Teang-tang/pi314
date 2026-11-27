@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Model, Usage } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../config.ts";
+import { readDailyUsage } from "../core/cost/usage-ledger.ts";
 import type { ModelRuntime } from "../core/model-runtime.ts";
 import { DefaultResourceLoader } from "../core/resource-loader.ts";
 import { createAgentSession } from "../core/sdk.ts";
@@ -19,7 +20,7 @@ import { SettingsManager } from "../core/settings-manager.ts";
 import type { EvalResult, EvalSummary, EvalTask, EvalUsage } from "./types.ts";
 
 /** 评测只开放基础编码工具，避免 MCP/扩展引入外部状态。 */
-const EVAL_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "plan"];
+const EVAL_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "plan", "plan_execute"];
 const DEFAULT_TIMEOUT_MS = 180_000;
 const DEFAULT_MAX_TURNS = 20;
 const DEFAULT_REPEAT = 1;
@@ -83,6 +84,8 @@ async function runTask(task: EvalTask, runIndex: number, options: RunEvalOptions
 	const startedAt = performance.now();
 	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 	let error: string | undefined;
+	// 用量以工作区账本增量为准：子代理与 plan_execute 的消耗也记在同一个 cwd 下。
+	const beforeUsage = readDailyUsage(workspace);
 
 	try {
 		writeFiles(workspace, task.files);
@@ -118,7 +121,15 @@ async function runTask(task: EvalTask, runIndex: number, options: RunEvalOptions
 	}
 
 	const messages = session?.messages ?? [];
-	const { turns, toolCalls, toolNames, usedDelegate, usage } = measure(messages);
+	const { turns, toolCalls, toolNames, usedDelegate, usage: messageUsage } = measure(messages);
+	const afterUsage = readDailyUsage(workspace);
+	const usage: EvalUsage = {
+		input: Math.max(0, afterUsage.input - beforeUsage.input),
+		output: Math.max(0, afterUsage.output - beforeUsage.output),
+		totalTokens: Math.max(0, afterUsage.totalTokens - beforeUsage.totalTokens),
+		cost: Math.max(0, afterUsage.cost - beforeUsage.cost),
+	};
+	const effectiveUsage = usage.totalTokens > 0 ? usage : messageUsage;
 	let judge = { pass: false, reason: error ? `agent 执行失败：${error}` : "未执行" };
 	if (!error) {
 		try {
@@ -143,7 +154,7 @@ async function runTask(task: EvalTask, runIndex: number, options: RunEvalOptions
 		toolCalls,
 		toolNames,
 		usedDelegate,
-		usage,
+		usage: effectiveUsage,
 		durationMs: Math.round(performance.now() - startedAt),
 		runIndex,
 		...(options.keepWorkspaces ? { workspace } : {}),
