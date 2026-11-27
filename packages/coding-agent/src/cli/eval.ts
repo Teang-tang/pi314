@@ -10,24 +10,29 @@
  * 需要模型鉴权（env 或 auth.json）。评测会产生真实调用与费用。
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ModelRuntime } from "../core/model-runtime.ts";
 import { validateSessionFile } from "../eval/replay.ts";
-import { formatReport, runEval, summarize } from "../eval/runner.ts";
+import { compareRuns, formatReport, runEval, summarize } from "../eval/runner.ts";
 import { getEvalTasks } from "../eval/tasks.ts";
+
+type SuiteArg = "smoke" | "agentic" | "all";
 
 interface Args {
 	model?: string;
 	tasks: string[];
+	suite: SuiteArg;
+	repeat: number;
 	replay?: string;
 	keep: boolean;
 	out?: string;
 	timeoutMs?: number;
+	compare?: string;
 }
 
 function parseArgs(argv: readonly string[]): Args {
-	const args: Args = { tasks: [], keep: false };
+	const args: Args = { tasks: [], keep: false, suite: "all", repeat: 1 };
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];
 		switch (arg) {
@@ -36,6 +41,20 @@ function parseArgs(argv: readonly string[]): Args {
 				break;
 			case "--task":
 				args.tasks.push(argv[++index]);
+				break;
+			case "--suite": {
+				const value = argv[++index];
+				if (value !== "smoke" && value !== "agentic" && value !== "all") {
+					throw new Error("--suite 只能是 smoke、agentic 或 all");
+				}
+				args.suite = value;
+				break;
+			}
+			case "--repeat":
+				args.repeat = Math.max(1, Math.floor(Number(argv[++index])));
+				break;
+			case "--compare":
+				args.compare = argv[++index];
 				break;
 			case "--replay":
 				args.replay = argv[++index];
@@ -58,10 +77,11 @@ function parseArgs(argv: readonly string[]): Args {
 
 function printUsage(): void {
 	console.log(`用法：
-  npm run eval -- --model provider/model [--task id ...] [--keep] [--out result.json] [--timeout 秒]
+  npm run eval -- --model provider/model [--suite smoke|agentic|all] [--task id ...] [--repeat N]
+                  [--compare previous.json] [--keep] [--out result.json] [--timeout 秒]
   npm run eval -- --replay .pi/sessions/xxx.jsonl
 
---model 必填（评测会产生真实费用）。--task 可重复，缺省跑全部任务。`);
+--model 必填（会产生真实费用）。缺省跑全部任务；--repeat 用于观察 pass^k 稳定性。`);
 }
 
 async function main(): Promise<void> {
@@ -100,27 +120,48 @@ async function main(): Promise<void> {
 	}
 
 	const allTasks = getEvalTasks();
-	const selected = args.tasks.length > 0 ? allTasks.filter((task) => args.tasks.includes(task.id)) : allTasks;
+	const bySuite = args.suite === "all" ? allTasks : allTasks.filter((task) => task.suite === args.suite);
+	const selected = args.tasks.length > 0 ? bySuite.filter((task) => args.tasks.includes(task.id)) : bySuite;
 	if (selected.length === 0) {
-		throw new Error(`没有匹配的任务。可用：${allTasks.map((task) => task.id).join(", ")}`);
+		throw new Error(`没有匹配的任务。可用：${allTasks.map((task) => `${task.id}(${task.suite})`).join(", ")}`);
 	}
 
-	console.log(`模型：${args.model}；任务：${selected.length} 个；开始评测…\n`);
+	console.log(
+		`模型：${args.model}；套件：${args.suite}；任务：${selected.length} 个；重复：${args.repeat}；开始评测…\n`,
+	);
 	const results = await runEval({
 		tasks: selected,
 		model,
 		modelRuntime,
+		repeat: args.repeat,
 		keepWorkspaces: args.keep,
 		...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
 	});
 	console.log(formatReport(results));
+
+	if (args.compare) {
+		const previous = JSON.parse(readFileSync(args.compare, "utf-8")) as Parameters<typeof compareRuns>[0];
+		console.log("");
+		console.log(compareRuns(previous, results).join("\n"));
+	}
 
 	if (args.out) {
 		const target = args.out.includes("/") || args.out.includes("\\") ? args.out : join("eval", "results", args.out);
 		mkdirSync(dirname(target), { recursive: true });
 		writeFileSync(
 			target,
-			`${JSON.stringify({ generatedAt: new Date().toISOString(), model: args.model, results, summary: summarize(results) }, null, 2)}\n`,
+			`${JSON.stringify(
+				{
+					generatedAt: new Date().toISOString(),
+					model: args.model,
+					suite: args.suite,
+					repeat: args.repeat,
+					results,
+					summary: summarize(results),
+				},
+				null,
+				2,
+			)}\n`,
 			"utf-8",
 		);
 		console.log(`\n已写入 ${target}`);

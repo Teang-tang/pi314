@@ -1,8 +1,8 @@
 /**
  * L3 端到端评测：在临时工作区里让 agent 完成真实任务，跑判定脚本并汇总指标。
  *
- * 指标：pass@1、平均 token、平均成本、平均轮数。评测本身也计入每日账本，
- * 因为它是真实的模型调用；跑评测前请确认预算或临时调高上限。
+ * 指标：pass@1（可重复多次取 pass^k）、平均 token、平均成本、平均轮数、实际用到的工具。
+ * 评测本身也计入每日账本，因为它是真实的模型调用。
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -22,12 +22,14 @@ import type { EvalResult, EvalSummary, EvalTask, EvalUsage } from "./types.ts";
 const EVAL_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
 const DEFAULT_TIMEOUT_MS = 180_000;
 const DEFAULT_MAX_TURNS = 20;
+const DEFAULT_REPEAT = 1;
 
 export interface RunEvalOptions {
 	tasks: readonly EvalTask[];
 	model: Model<any>;
 	modelRuntime: ModelRuntime;
-	/** 保留临时工作区，便于排查失败。 */
+	/** 每个任务重复次数，用于观察稳定性（pass^k）。 */
+	repeat?: number;
 	keepWorkspaces?: boolean;
 	timeoutMs?: number;
 	maxTurns?: number;
@@ -49,22 +51,33 @@ function addUsage(total: EvalUsage, usage: Usage): void {
 	total.cost += usage.cost.total;
 }
 
-function measure(messages: readonly AgentMessage[]): { turns: number; toolCalls: number; usage: EvalUsage } {
+function measure(messages: readonly AgentMessage[]): {
+	turns: number;
+	toolCalls: number;
+	toolNames: string[];
+	usedDelegate: boolean;
+	usage: EvalUsage;
+} {
 	const usage: EvalUsage = { input: 0, output: 0, totalTokens: 0, cost: 0 };
+	const toolNames = new Set<string>();
 	let turns = 0;
 	let toolCalls = 0;
 	for (const message of messages) {
 		if (message.role === "assistant") {
 			turns++;
 			addUsage(usage, message.usage);
-		} else if (message.role === "toolResult") {
-			toolCalls++;
+			for (const block of message.content) {
+				if (block.type === "toolCall") {
+					toolCalls++;
+					toolNames.add(block.name);
+				}
+			}
 		}
 	}
-	return { turns, toolCalls, usage };
+	return { turns, toolCalls, toolNames: [...toolNames].sort(), usedDelegate: toolNames.has("delegate"), usage };
 }
 
-async function runTask(task: EvalTask, options: RunEvalOptions): Promise<EvalResult> {
+async function runTask(task: EvalTask, runIndex: number, options: RunEvalOptions): Promise<EvalResult> {
 	const workspace = mkdtempSync(join(tmpdir(), `pi-eval-${task.id}-`));
 	const modelId = `${options.model.provider}/${options.model.id}`;
 	const startedAt = performance.now();
@@ -92,7 +105,7 @@ async function runTask(task: EvalTask, options: RunEvalOptions): Promise<EvalRes
 			tools: EVAL_TOOLS,
 		});
 		session = created.session;
-		session.agent.maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
+		session.agent.maxTurns = task.budget?.maxTurns ?? options.maxTurns ?? DEFAULT_MAX_TURNS;
 
 		const timeout = setTimeout(() => void session?.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 		try {
@@ -105,7 +118,7 @@ async function runTask(task: EvalTask, options: RunEvalOptions): Promise<EvalRes
 	}
 
 	const messages = session?.messages ?? [];
-	const { turns, toolCalls, usage } = measure(messages);
+	const { turns, toolCalls, toolNames, usedDelegate, usage } = measure(messages);
 	let judge = { pass: false, reason: error ? `agent 执行失败：${error}` : "未执行" };
 	if (!error) {
 		try {
@@ -121,65 +134,106 @@ async function runTask(task: EvalTask, options: RunEvalOptions): Promise<EvalRes
 
 	return {
 		taskId: task.id,
+		suite: task.suite,
 		description: task.description,
 		model: modelId,
 		pass: judge.pass,
 		reason: judge.reason,
 		turns,
 		toolCalls,
+		toolNames,
+		usedDelegate,
 		usage,
 		durationMs: Math.round(performance.now() - startedAt),
+		runIndex,
 		...(options.keepWorkspaces ? { workspace } : {}),
 		...(transcriptPath ? { transcriptPath } : {}),
 		...(error ? { error } : {}),
 	};
 }
 
-/** 顺序执行任务，返回每个任务的结果。 */
+/** 顺序执行任务；repeat 控制每个任务的重复次数。 */
 export async function runEval(options: RunEvalOptions): Promise<EvalResult[]> {
+	const repeat = Math.max(1, options.repeat ?? DEFAULT_REPEAT);
 	const results: EvalResult[] = [];
-	for (const task of options.tasks) {
-		if (options.signal?.aborted) break;
-		results.push(await runTask(task, options));
+	for (let runIndex = 0; runIndex < repeat; runIndex++) {
+		for (const task of options.tasks) {
+			if (options.signal?.aborted) return results;
+			results.push(await runTask(task, runIndex, options));
+		}
 	}
 	return results;
 }
 
 export function summarize(results: readonly EvalResult[]): EvalSummary {
-	const total = results.length;
+	const runs = results.length;
 	const passed = results.filter((result) => result.pass).length;
-	const sum = results.reduce(
+	const perTask: Record<string, { runs: number; passed: number }> = {};
+	const totals = results.reduce(
 		(acc, result) => {
 			acc.tokens += result.usage.totalTokens;
 			acc.cost += result.usage.cost;
 			acc.turns += result.turns;
+			let entry = perTask[result.taskId];
+			if (!entry) {
+				entry = { runs: 0, passed: 0 };
+				perTask[result.taskId] = entry;
+			}
+			entry.runs++;
+			if (result.pass) entry.passed++;
 			return acc;
 		},
 		{ tokens: 0, cost: 0, turns: 0 },
 	);
 	return {
-		total,
+		runs,
 		passed,
-		passRate: total === 0 ? 0 : passed / total,
-		avgTokens: total === 0 ? 0 : Math.round(sum.tokens / total),
-		avgCost: total === 0 ? 0 : sum.cost / total,
-		avgTurns: total === 0 ? 0 : sum.turns / total,
-		totalCost: sum.cost,
+		passRate: runs === 0 ? 0 : passed / runs,
+		avgTokens: runs === 0 ? 0 : Math.round(totals.tokens / runs),
+		avgCost: runs === 0 ? 0 : totals.cost / runs,
+		avgTurns: runs === 0 ? 0 : totals.turns / runs,
+		totalCost: totals.cost,
+		perTask,
 	};
 }
 
-/** 终端可读的结果表。 */
+/** 终端可读的结果表：按任务聚合（重复运行时显示 x/y）。 */
 export function formatReport(results: readonly EvalResult[]): string {
-	const rows = results.map((result) => [
-		result.pass ? "PASS" : "FAIL",
-		result.taskId,
-		String(result.turns),
-		String(result.toolCalls),
-		String(result.usage.totalTokens),
-		`$${result.usage.cost.toFixed(4)}`,
-		`${(result.durationMs / 1000).toFixed(1)}s`,
-	]);
-	const header = ["结果", "任务", "轮数", "工具", "tokens", "成本", "耗时"];
+	const byTask = new Map<string, EvalResult[]>();
+	for (const result of results) {
+		const list = byTask.get(result.taskId) ?? [];
+		list.push(result);
+		byTask.set(result.taskId, list);
+	}
+
+	const rows = [...byTask.entries()].map(([taskId, runs]) => {
+		const passed = runs.filter((run) => run.pass).length;
+		const avg = runs.reduce(
+			(acc, run) => {
+				acc.tokens += run.usage.totalTokens;
+				acc.cost += run.usage.cost;
+				acc.turns += run.turns;
+				acc.tools += run.toolCalls;
+				acc.ms += run.durationMs;
+				return acc;
+			},
+			{ tokens: 0, cost: 0, turns: 0, tools: 0, ms: 0 },
+		);
+		const count = runs.length;
+		const tools = [...new Set(runs.flatMap((run) => run.toolNames))].join(",") || "-";
+		return [
+			passed === count ? "PASS" : passed === 0 ? "FAIL" : "MIX",
+			taskId,
+			runs[0].suite,
+			`${passed}/${count}`,
+			(avg.turns / count).toFixed(1),
+			tools,
+			String(Math.round(avg.tokens / count)),
+			`$${(avg.cost / count).toFixed(4)}`,
+			`${(avg.ms / count / 1000).toFixed(1)}s`,
+		];
+	});
+	const header = ["结果", "任务", "套件", "通过", "轮数", "工具", "tokens", "成本", "耗时"];
 	const widths = header.map((title, index) => Math.max(title.length, ...rows.map((row) => row[index].length)));
 	const formatRow = (row: readonly string[]): string =>
 		row.map((cell, index) => cell.padEnd(widths[index])).join("  ");
@@ -189,10 +243,58 @@ export function formatReport(results: readonly EvalResult[]): string {
 	for (const row of rows) lines.push(formatRow(row));
 	lines.push("");
 	lines.push(
-		`pass@1：${summary.passed}/${summary.total}（${(summary.passRate * 100).toFixed(1)}%）；平均 ${summary.avgTokens} tokens / ${summary.avgTurns.toFixed(1)} 轮 / $${summary.avgCost.toFixed(4)}；总成本 $${summary.totalCost.toFixed(4)}`,
+		`pass@1：${summary.passed}/${summary.runs}（${(summary.passRate * 100).toFixed(1)}%）；平均 ${summary.avgTokens} tokens / ${summary.avgTurns.toFixed(1)} 轮 / $${summary.avgCost.toFixed(4)}；总成本 $${summary.totalCost.toFixed(4)}`,
 	);
 	for (const result of results.filter((entry) => !entry.pass)) {
-		lines.push(`- ${result.taskId} 未通过：${result.reason.split("\n").join(" ")}`);
+		lines.push(`- ${result.taskId}#${result.runIndex} 未通过：${result.reason.split("\n").join(" ")}`);
 	}
 	return lines.join("\n");
+}
+
+interface PreviousRunFile {
+	model?: string;
+	results?: Array<{ taskId?: string; pass?: boolean; usage?: { totalTokens?: number; cost?: number } }>;
+}
+
+/** 与上一次结果对比：每个任务的通过率与平均 token/成本变化。 */
+export function compareRuns(previous: PreviousRunFile, current: readonly EvalResult[]): string[] {
+	const previousByTask = new Map<string, { runs: number; passed: number; tokens: number; cost: number }>();
+	for (const result of previous.results ?? []) {
+		if (!result.taskId) continue;
+		const entry = previousByTask.get(result.taskId) ?? { runs: 0, passed: 0, tokens: 0, cost: 0 };
+		entry.runs++;
+		if (result.pass) entry.passed++;
+		entry.tokens += result.usage?.totalTokens ?? 0;
+		entry.cost += result.usage?.cost ?? 0;
+		previousByTask.set(result.taskId, entry);
+	}
+	const currentByTask = new Map<string, { runs: number; passed: number; tokens: number; cost: number }>();
+	for (const result of current) {
+		const entry = currentByTask.get(result.taskId) ?? { runs: 0, passed: 0, tokens: 0, cost: 0 };
+		entry.runs++;
+		if (result.pass) entry.passed++;
+		entry.tokens += result.usage.totalTokens;
+		entry.cost += result.usage.cost;
+		currentByTask.set(result.taskId, entry);
+	}
+
+	const lines = ["与上次结果对比（通过率 / 平均 tokens / 平均成本）："];
+	for (const [taskId, now] of currentByTask) {
+		const before = previousByTask.get(taskId);
+		const nowRate = now.runs === 0 ? 0 : now.passed / now.runs;
+		const nowTokens = now.runs === 0 ? 0 : now.tokens / now.runs;
+		const nowCost = now.runs === 0 ? 0 : now.cost / now.runs;
+		if (!before || before.runs === 0) {
+			lines.push(`- ${taskId}：新任务，${now.passed}/${now.runs}`);
+			continue;
+		}
+		const beforeRate = before.passed / before.runs;
+		const beforeTokens = before.tokens / before.runs;
+		const beforeCost = before.cost / before.runs;
+		const rate = `${(beforeRate * 100).toFixed(0)}% -> ${(nowRate * 100).toFixed(0)}%`;
+		const tokens = `${Math.round(beforeTokens)} -> ${Math.round(nowTokens)}`;
+		const cost = `$${beforeCost.toFixed(4)} -> $${nowCost.toFixed(4)}`;
+		lines.push(`- ${taskId}：${rate}，tokens ${tokens}，成本 ${cost}`);
+	}
+	return lines;
 }

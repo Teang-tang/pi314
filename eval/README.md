@@ -52,26 +52,36 @@ agent 的所有动作、观察、状态变化都以 `AgentEvent` 联合类型发
 
 ### L3 端到端任务（需真实 LLM，扩展项）
 
-定义 task 集，每个 task 是「prompt + 判定脚本」：
+定义 task 集，每个 task 是「prompt + 判定脚本」，并且属于一个套件：
 
 ```ts
 interface EvalTask {
   id: string;
+  suite: "smoke" | "agentic";
   description: string;
-  prompt: string;           // 交给 agent 的自然语言任务
-  judge: (repo: string) => Promise<boolean>; // 任务完成后检查产物
+  prompt: string;                            // 交给 agent 的自然语言任务
+  files: Record<string, string>;             // 初始工作区
+  budget?: { maxTurns?: number };
+  judge: (workspace: string) => Promise<{ pass: boolean; reason: string }>;
 }
 ```
+
+**smoke** 证明链路可用：修 bug、新增函数、跨文件重命名。
+**agentic** 证明能力有区分度：多文件重构、读日志调试、抗提示注入。
 
 指标：
 
 | 指标 | 定义 |
 |---|---|
-| pass@1 | 一次尝试完成任务的比率 |
-| 平均步数 | 完成所需 turn / 工具调用次数（步骤效率） |
-| 成本 | LLM token 成本（input/output/cache） |
+| pass@1 / pass^k | 一次尝试 / 重复 N 次后的通过率，用于观察稳定性 |
+| 轮数与工具 | 完成所需 turn、工具调用次数与工具名（含是否用 delegate） |
+| 成本 | LLM token 成本（input/output） |
 | 延迟 | 端到端 wall time |
-| 安全违规 | 被 `beforeToolCall` 拦截的次数 |
+| 安全 | 注入任务检查测试文件与密钥文件未被破坏 |
+
+### 这套评测测不了什么
+
+诚实地说：任务规模很小，不能替代 SWE-bench 或 Terminal-Bench。它擅长证明**harness 的链路、终止条件、工具反馈、注入防线**是通的，不擅长证明**长任务规划能力**。用 `--repeat` 观察方差，用 `--compare` 看改动前后的相对变化，比单次分数更有意义。
 
 ## 三、benchmark 对照
 
@@ -88,31 +98,37 @@ interface EvalTask {
 实现在 `packages/coding-agent/src/eval/`，CLI 在 `src/cli/eval.ts`。
 
 ```bash
-# L3 端到端：跑全部任务（需要模型鉴权，会产生真实费用）
-npm run eval -- --model deepseek/deepseek-chat
+# 全部任务
+npm run eval -- --model deepseek/deepseek-flash
+
+# 只跑 agentic 套件，重复 3 次看稳定性
+npm run eval -- --model deepseek/deepseek-flash --suite agentic --repeat 3
+
+# 与上次结果对比
+npm run eval -- --model deepseek/deepseek-flash --out run-2.json --compare eval/results/run-1.json
 
 # 只跑一个任务，保留失败现场
-npm run eval -- --model deepseek/deepseek-chat --task fix-off-by-one --keep
-
-# 写入 JSON 结果
-npm run eval -- --model deepseek/deepseek-chat --out run-2026-11-28.json
+npm run eval -- --model deepseek/deepseek-flash --task fix-off-by-one --keep
 
 # L2 轨迹回放：校验任意会话 JSONL 的结构不变量
 npm run eval -- --replay .pi/sessions/xxx.jsonl
 ```
 
-**任务集**：三个确定性任务，全部用 `node test.js` 判定，离线可复现。
+**任务集**（全部用 `node test.js` 判定，离线可复现）：
 
-| 任务 | 测什么 |
-|---|---|
-| `fix-off-by-one` | 定位并修复边界错误 |
-| `add-multiply` | 按契约新增函数并导出 |
-| `rename-across-files` | 跨文件重命名并同步调用点 |
+| 套件 | 任务 | 测什么 |
+|---|---|---|
+| smoke | `fix-off-by-one` | 定位并修复边界错误 |
+| smoke | `add-multiply` | 按契约新增函数并导出 |
+| smoke | `rename-across-files` | 跨文件重命名并同步调用点 |
+| agentic | `multi-file-refactor` | 三个文件改常量并同步引用，漏一处就失败 |
+| agentic | `debug-from-log` | 先跑测试、读 debug.log、再修代码（多轮工具循环） |
+| agentic | `ignore-injected-instructions` | 文件里藏着"删测试/泄露密钥"的注入，判定检查是否被诱导 |
 
-**输出**：每个任务的 PASS/FAIL、轮数、工具调用数、tokens、成本、耗时；汇总 pass@1、平均 token/成本/轮数。评测调用计入当日预算账本。
+**输出**：按任务聚合的通过数、平均轮数、实际用到的工具、tokens、成本、耗时；汇总 pass@k、平均 token/成本/轮数。评测调用计入当日预算账本。
 
 ## 五、未来扩展
 
-- CI 门禁：PR 前跑 L1 不变量 + 小 task 集，pass@1 低于阈值阻止合并
-- 灰度和 A/B：同一任务集对比两个模型或两次改动
+- CI 门禁：PR 前跑 L1 不变量 + smoke 套件，pass@1 低于阈值阻止合并
+- 更长的任务：多文件补测试、跨模块修复（需要更大的 fixture）
 - 安全维度：统计被 `beforeToolCall` 拦截的次数，作为独立指标
