@@ -90,6 +90,9 @@ export const DEFAULT_TOOL_NAMES: readonly string[] = [
 	"remember",
 	"recall",
 	"set_core_memory",
+	"schedule_push",
+	"list_pushes",
+	"cancel_push",
 ];
 
 /** Whether a tool selection entry is a `+name` or `-name` modifier. */

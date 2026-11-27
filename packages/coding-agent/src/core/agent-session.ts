@@ -121,6 +121,7 @@ import { type BashExecutionMessage, type CustomMessage, convertToLlm } from "./m
 import { ModelRegistry } from "./model-registry.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
 import { NestedToolCallRunner } from "./nested-tool-calls.ts";
+import { createProactiveToolDefinitions } from "./proactive/tools.ts";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
 import { exportSessionToJsonl } from "./session-export.ts";
@@ -3796,6 +3797,7 @@ export class AgentSession {
 						bash: { commandPrefix: shellCommandPrefix, shellPath },
 					}),
 					...createMemoryToolDefinitions(),
+					...createProactiveToolDefinitions(),
 				};
 
 		this._baseToolDefinitions = new Map(
@@ -3824,7 +3826,18 @@ export class AgentSession {
 
 		const defaultActiveToolNames = this._baseToolsOverride
 			? Object.keys(this._baseToolsOverride)
-			: ["read", "bash", "edit", "write", "remember", "recall", "set_core_memory"];
+			: [
+					"read",
+					"bash",
+					"edit",
+					"write",
+					"remember",
+					"recall",
+					"set_core_memory",
+					"schedule_push",
+					"list_pushes",
+					"cancel_push",
+				];
 		const baseActiveToolNames = options.activeToolNames ?? defaultActiveToolNames;
 		this._refreshToolRegistry({
 			activeToolNames: baseActiveToolNames,
