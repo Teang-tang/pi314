@@ -136,6 +136,35 @@ model 输出 toolCall
 - `vision.ts` / `ocr.ts`：图片三档降级（native → vlm → 本地 OCR）
 - `lock.ts` / `seen.ts`：会话锁与消息去重
 
+## 7.1 主动任务（自然语言定时推送）
+
+网关默认只被动响应。要支持"你说什么时候提醒，它就记下来并执行"，新增了一条完整的自进化链路：
+
+```
+用户在飞书说「每天早八点提醒我今天的日程」
+  → agent 调 schedule_push（把自然语言换算成 cron）
+  → 写入 .pi/proactive.json
+  → ProactiveScheduler 每 30s 检查一次
+  → 命中时通过 bridge.submit() 把任务包装成一个用户轮次
+  → agent 正常执行并把结果发回原会话
+```
+
+设计要点：
+
+| 机制 | 位置 | 说明 |
+|---|---|---|
+| cron 解析 | `core/proactive/cron.ts` | 零依赖 5 字段实现，支持步长、区间、列表；日与周同时受限取"或" |
+| 持久化 | `core/proactive/store.ts` | `.pi/proactive.json`，损坏时报可读错误而不是静默清空 |
+| 调度 | `core/proactive/scheduler.ts` | 同分钟去重、一次性任务触发后自动停用、单任务失败不影响其它任务 |
+| 工具 | `core/proactive/tools.ts` | `schedule_push` / `list_pushes` / `cancel_push`，模型负责把"每天早八点"换算成 cron |
+| 网关接线 | `gateway/feishu/index.ts` | 默认发往最近的飞书会话，可用 `FEISHU_PROACTIVE_CHAT_ID` 指定 |
+
+这也回答了面试里"agent 如何自进化"的一个具体例子：**能力不是硬编码在代码里，而是 agent 通过工具把自己的运行时配置写下来，再由 Harness 执行。**
+
+## 7.2 飞书消息形态
+
+长回复不再是一条 3000 字的长消息。[messages.ts](../packages/coding-agent/src/gateway/feishu/messages.ts) 的 `splitChatText` 按"空行 → 句子"分段，每段不超过 500 字，一条一段发出；代码块整体保留、不在内部切开；超过 10 段时把尾部合并，避免刷屏。
+
 ## 8. 安全边界
 
 | 层次 | 实现 |
