@@ -76,6 +76,16 @@ agent_start → turn_start
 4. **迭代摘要**：存在 previous summary 时走 update prompt（保留旧信息 + 增量更新 Progress/Next Steps）
 5. **防御**：length 截断的摘要不落盘、摘要若出现 toolCall 直接抛错、瞬时流断用 `retryAssistantCall` 重试
 
+### 子代理隔离（上下文管理的另一种手段）
+
+`packages/agent/src/subagent.ts` 的 `runSubagent()` 提供「子任务上下文移出主线程」：
+
+- 子任务在**独立的 `Agent` 实例**里运行，有自己的 `messages` 数组与工具集
+- 完成后只把 **`summary`** 回填给调用方，中间轨迹不进入主上下文
+- 完整轨迹（`messages`）单独保留，供审计与回放
+
+默认摘要离线可生成（最后一条 assistant 文本 + 消息数 + 工具调用数），也可通过 `summarize` 回调换成 LLM 摘要。这是面经「截断 vs 摘要 vs 检索 vs 子代理隔离」四选一里的第四种手段。
+
 ## 5. 记忆系统
 
 ```
