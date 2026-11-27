@@ -5,10 +5,12 @@
  * 文件损坏时读取抛错（由调度器捕获记录），写入始终是整文件重写，避免半行。
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { uuidv7 } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME } from "../../config.ts";
+import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
+import { withFileLockSync } from "../../utils/file-lock.ts";
 
 export type ProactiveSchedule = { kind: "cron"; cron: string } | { kind: "once"; at: string };
 
@@ -88,7 +90,7 @@ function writeJobs(jobs: ProactiveJob[], cwd = process.cwd()): void {
 	const file = proactiveFilePath(cwd);
 	mkdirSync(dirname(file), { recursive: true });
 	const payload: ProactiveFile = { version: 1, jobs };
-	writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, "utf-8");
+	atomicWriteFileSync(file, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 export interface NewProactiveJob {
@@ -113,35 +115,43 @@ export function addJob(input: NewProactiveJob, cwd = process.cwd()): ProactiveJo
 		createdAt: Date.now(),
 		...(input.chatId ? { chatId: input.chatId } : {}),
 	};
-	writeJobs([...readJobs(cwd), job], cwd);
+	withFileLockSync(proactiveFilePath(cwd), () => {
+		writeJobs([...readJobs(cwd), job], cwd);
+	});
 	return job;
 }
 
 /** 删除任务；返回是否删除成功。 */
 export function removeJob(id: string, cwd = process.cwd()): boolean {
-	const jobs = readJobs(cwd);
-	const next = jobs.filter((job) => job.id !== id);
-	if (next.length === jobs.length) return false;
-	writeJobs(next, cwd);
-	return true;
+	return withFileLockSync(proactiveFilePath(cwd), () => {
+		const jobs = readJobs(cwd);
+		const next = jobs.filter((job) => job.id !== id);
+		if (next.length === jobs.length) return false;
+		writeJobs(next, cwd);
+		return true;
+	});
 }
 
 /** 启用/停用任务；返回更新后的任务，不存在返回 undefined。 */
 export function setJobEnabled(id: string, enabled: boolean, cwd = process.cwd()): ProactiveJob | undefined {
-	const jobs = readJobs(cwd);
-	const index = jobs.findIndex((job) => job.id === id);
-	if (index === -1) return undefined;
-	const updated: ProactiveJob = { ...jobs[index], enabled };
-	jobs[index] = updated;
-	writeJobs(jobs, cwd);
-	return updated;
+	return withFileLockSync(proactiveFilePath(cwd), () => {
+		const jobs = readJobs(cwd);
+		const index = jobs.findIndex((job) => job.id === id);
+		if (index === -1) return undefined;
+		const updated: ProactiveJob = { ...jobs[index], enabled };
+		jobs[index] = updated;
+		writeJobs(jobs, cwd);
+		return updated;
+	});
 }
 
 /** 记录一次触发时间（用于审计与排查重复推送）。 */
 export function markJobFired(id: string, at = Date.now(), cwd = process.cwd()): void {
-	const jobs = readJobs(cwd);
-	const index = jobs.findIndex((job) => job.id === id);
-	if (index === -1) return;
-	jobs[index] = { ...jobs[index], lastFiredAt: at };
-	writeJobs(jobs, cwd);
+	withFileLockSync(proactiveFilePath(cwd), () => {
+		const jobs = readJobs(cwd);
+		const index = jobs.findIndex((job) => job.id === id);
+		if (index === -1) return;
+		jobs[index] = { ...jobs[index], lastFiredAt: at };
+		writeJobs(jobs, cwd);
+	});
 }
