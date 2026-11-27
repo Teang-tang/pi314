@@ -4,18 +4,21 @@
  * agent work runs in the background queue so Feishu's 3-second ack window is met.
  */
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { ModelRuntime } from "../../core/model-runtime.ts";
+import { ProactiveScheduler } from "../../core/proactive/scheduler.ts";
+import { type ProactiveJob, readJobs } from "../../core/proactive/store.ts";
 import { detectSupportedImageMimeType } from "../../utils/mime.ts";
 import { ApprovalRegistry } from "./approval.ts";
 import { parseApprovalReply } from "./approval-reply.ts";
 import { FeishuAgentBridge } from "./bridge.ts";
 import type { FeishuGatewayConfig } from "./config.ts";
 import { acquireGatewayLock } from "./lock.ts";
-import { chunkText, extractImageKey, extractTextContent, normalizeForCompare } from "./messages.ts";
+import { extractImageKey, extractTextContent, normalizeForCompare, splitChatText } from "./messages.ts";
 import { SeenMessageIds } from "./seen.ts";
 
 /** The event body the SDK hands the handler for `im.message.receive_v1`. */
@@ -53,6 +56,15 @@ export interface RunningFeishuGateway {
 	stop(): Promise<void>;
 }
 
+/** 把定时任务包装成一次普通的用户轮次：模型看到的是“现在该做这件事”。 */
+function buildProactivePrompt(job: ProactiveJob): string {
+	return [
+		`[定时任务] 场景：${job.scene}。现在是 ${new Date().toLocaleString("zh-CN")}。`,
+		job.prompt,
+		"请直接给出结果，不要提到这是定时任务，也不要复述这条说明。",
+	].join("\n\n");
+}
+
 /** Start the gateway. Resolves once the long connection is starting. */
 export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<RunningFeishuGateway> {
 	process.chdir(config.cwd);
@@ -77,7 +89,7 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 	const SELF_ECHO_WINDOW_MS = 20_000;
 
 	const sendText = async (chatId: string, text: string): Promise<void> => {
-		const parts = chunkText(text);
+		const parts = splitChatText(text);
 		console.log(`[${new Date().toISOString()}] out chat=${chatId} chars=${text.length} chunks=${parts.length}`);
 		const history = recentOut.get(chatId) ?? [];
 		history.push({ text: normalizeForCompare(text), at: Date.now() });
@@ -106,6 +118,34 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 	const modelRuntime = await ModelRuntime.create({});
 	const approvals = new ApprovalRegistry(config.approvalTimeoutMs);
 	const bridge = new FeishuAgentBridge(config, approvals, modelRuntime, sendText);
+
+	// 主动任务：agent 通过 schedule_push 写进 .pi/proactive.json，这里按 cron/一次性时间触发。
+	const latestChatId = (): string | undefined => {
+		const fromEnv = process.env.FEISHU_PROACTIVE_CHAT_ID?.trim();
+		if (fromEnv) return fromEnv;
+		try {
+			const file = join(config.cwd, CONFIG_DIR_NAME, "gateway", "feishu-sessions.json");
+			const parsed = JSON.parse(readFileSync(file, "utf-8")) as Record<string, string>;
+			const keys = Object.keys(parsed);
+			return keys.length > 0 ? keys[keys.length - 1] : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+
+	const scheduler = new ProactiveScheduler({
+		cwd: config.cwd,
+		defaultChatId: latestChatId,
+		loadJobs: () => readJobs(config.cwd),
+		run: (job: ProactiveJob, chatId: string): Promise<void> => {
+			bridge.submit(chatId, async () => ({ text: buildProactivePrompt(job) }));
+			return Promise.resolve();
+		},
+		onError: (error, job) => {
+			console.error(`主动任务${job ? `「${job.name}」` : ""}执行失败:`, error);
+		},
+	});
+	scheduler.start();
 
 	const handleEvent = async (event: FeishuMessageEvent): Promise<void> => {
 		const message = event.message;
@@ -211,6 +251,7 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 		async stop(): Promise<void> {
 			if (stopped) return;
 			stopped = true;
+			scheduler.stop();
 			wsClient.close({ force: true });
 			await bridge.dispose();
 			lock.release();
