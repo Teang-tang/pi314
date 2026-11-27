@@ -21,6 +21,7 @@
 - **主动任务**：agent 自己把"每天早八点提醒我"写成定时任务（`schedule_push`），网关按 cron 触发并推送
 - **分层可扩展**：编排层 / 应用层 / 适配层分离，新能力以扩展、skill、MCP 接入，不进核心默认工具集。见 [docs/layers.md](docs/layers.md)
 - **子代理**：`delegate` 把有界子任务交给独立上下文，只回传结构化结论；profile 声明工具/模型/预算，并发与深度有硬上限。见 [docs/subagents.md](docs/subagents.md)
+- **成本与可靠性**：每日 token/成本预算硬闸门、飞书长任务进度与 `/stop` 取消、系统提示的指令层级防注入
 
 ---
 

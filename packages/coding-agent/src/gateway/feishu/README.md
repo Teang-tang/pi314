@@ -31,6 +31,11 @@
 | `VISION_API_URL` / `VISION_MODEL` / `VISION_API_KEY` | 视觉模型（把图片转文字），`VISION_API_KEY` 留空则复用 `EMBEDDING_API_KEY` | SiliconFlow / Qwen3-VL-8B |
 | `FEISHU_OCR_LANGS` | 本地 OCR 语言包（视觉模型不可用时兜底） | `chi_sim+eng` |
 | `FEISHU_PROACTIVE_CHAT_ID` | 主动任务发往哪个会话；留空则用最近的飞书会话 | 空 |
+| `PI_FEISHU_PROGRESS` | 长任务进度提示，`0` 关闭 | `1` |
+| `PI_DAILY_TOKEN_BUDGET` | 每日 token 上限；留空或 0 不限 | 空 |
+| `PI_DAILY_COST_BUDGET` | 每日成本上限（美元）；留空或 0 不限 | 空 |
+| `PI_MAX_CONCURRENT_SUBAGENTS` | 并行子代理上限（硬上限 6） | `3` |
+| `PI_SUBAGENT_TIMEOUT_MS` | 单个子代理超时 | `120000` |
 
 首次运行留空 `FEISHU_ALLOWED_OPEN_IDS`，给机器人发一条消息，它会回复你的 open_id，把它填进去再重启即可。
 
@@ -46,6 +51,14 @@
 一次性任务（「明天下午三点提醒我」）用 `at` 的 ISO 时间，触发后自动停用。用 `list_pushes` 查看、`cancel_push` 取消。这部分属于应用层能力，位于 [`extensions/proactive/`](../../extensions/proactive/)；网关只是适配层，负责把调度结果发到飞书。
 
 设计取舍：调度器只负责「什么时候触发」，不关心消息怎么发；任务持久化在文件里，网关重启后继续有效。
+
+## 会话命令与进度
+
+- `停止` / `停下` / `中止` / `/stop`：中止当前任务（有待确认操作时，「取消」仍表示拒绝）
+- `/cost` 或 `用量`：查看今日 token、成本与剩余预算
+- 确认模式下：`确认` / `取消` / `本次运行允许` / `本次运行允许全部`
+
+长任务超过 2.5 秒仍未完成，会先回一条「收到，正在处理…」；之后每当开始执行工具、压缩上下文或重试请求时，按 3 秒节流推送一次状态，最多 6 条。可用 `PI_FEISHU_PROGRESS=0` 关闭。
 
 ## 运行
 

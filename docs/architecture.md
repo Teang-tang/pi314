@@ -172,6 +172,14 @@ model 输出 toolCall
 
 `delegate` 是编排层能力，主 agent 自己判断何时委派。子代理在独立 `Agent` 中运行，只把结构化结论带回主上下文；能力边界（工具白名单、模型、maxTurns、fresh/fork）由 `.pi/agents/*.md` 声明。并发上限 3、超时 120s、深度固定 1，写操作继承主会话审批门。完整设计见 [subagents.md](subagents.md)。
 
+## 7.4 成本预算与长任务交互
+
+- **账本**：每轮结束把 assistant usage 写入 `.pi/usage/YYYY-MM-DD.json`；读改写加锁、原子替换；子代理用量计入同一账本。
+- **闸门**：发请求前检查当日预算，超限直接拒绝；每轮工具循环结束时再检查一次，超限返回 `{action:"end"}` 停止本次 run。参数：`PI_DAILY_TOKEN_BUDGET` / `PI_DAILY_COST_BUDGET`。
+- **进度**：飞书任务超过 2.5 秒先回「收到，正在处理…」，之后按 3 秒节流推送当前工具、压缩或重试状态，最多 6 条。
+- **取消**：`/stop` 或「停止」调用 `session.abort()`，同时拒绝待确认操作。
+- **指令层级**：系统提示新增 `trust` 段，声明工具输出/网页/MCP 返回是数据而非指令。
+
 ## 8. 安全边界
 
 | 层次 | 实现 |
