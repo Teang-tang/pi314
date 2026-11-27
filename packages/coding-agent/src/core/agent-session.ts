@@ -123,6 +123,7 @@ import { type BashExecutionMessage, type CustomMessage, convertToLlm } from "./m
 import { ModelRegistry } from "./model-registry.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
 import { NestedToolCallRunner } from "./nested-tool-calls.ts";
+import { formatPlanForPrompt, readPlan } from "./plans/plan-store.ts";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
 import { exportSessionToJsonl } from "./session-export.ts";
@@ -153,6 +154,7 @@ import {
 import { type BashOperations, createLocalBashOperations } from "./tools/bash.ts";
 import { createDelegateToolDefinition } from "./tools/delegate.ts";
 import { createAllToolDefinitions } from "./tools/index.ts";
+import { planTool } from "./tools/plan.ts";
 import { buildSubagentTools } from "./tools/subagent-tools.ts";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.ts";
 import { addUsageToTotals, combineUsage, createUsageTotals } from "./usage-totals.ts";
@@ -1841,6 +1843,10 @@ export class AgentSession {
 			hiddenTools: [...this._hiddenDeclarations],
 			toolSnippets,
 			toolGuidelines: Object.fromEntries(this._toolPromptGuidelines),
+			...(() => {
+				const planText = formatPlanForPrompt(readPlan(this.sessionManager.getSessionId(), this._cwd));
+				return planText ? { sections: { plan: planText } } : {};
+			})(),
 		});
 	}
 
@@ -2918,6 +2924,13 @@ export class AgentSession {
 	// Compaction
 	// =========================================================================
 
+	/** 把当前计划带进压缩指令，要求摘要原样保留。 */
+	private _withPlanInstructions(base: string | undefined): string | undefined {
+		const planText = formatPlanForPrompt(readPlan(this.sessionManager.getSessionId(), this._cwd));
+		if (!planText) return base;
+		return base ? `${base}\n\n${planText}` : planText;
+	}
+
 	/** Generate Pi's built-in compaction summary for manual and automatic compaction. */
 	private async _runDefaultCompaction(
 		preparation: CompactionPreparation,
@@ -3032,7 +3045,7 @@ export class AgentSession {
 				const result = await this._runDefaultCompaction(
 					preparation,
 					model,
-					customInstructions,
+					this._withPlanInstructions(customInstructions),
 					this._compactionAbortController.signal,
 					"manual",
 				);
@@ -3361,7 +3374,7 @@ export class AgentSession {
 				const compactResult = await this._runDefaultCompaction(
 					preparation,
 					model,
-					undefined,
+					this._withPlanInstructions(undefined),
 					abortController.signal,
 					reason,
 				);
@@ -3825,6 +3838,9 @@ export class AgentSession {
 					}),
 					...createMemoryToolDefinitions(),
 				};
+
+		// 计划是长任务的状态锚点：持久化后在系统提示与压缩摘要里重新注入。
+		baseToolDefinitions.plan = planTool as ToolDefinition<any, any>;
 
 		// 子代理委派属于编排能力：主 agent 自行判断何时把有界子任务交给独立上下文。
 		baseToolDefinitions.delegate = createDelegateToolDefinition({

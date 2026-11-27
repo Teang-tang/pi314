@@ -2,15 +2,25 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_TOOL_NAMES } from "../src/core/settings-manager.ts";
 
 /**
- * 分层守卫：默认工具集是编排层的「常驻面」，只允许放核心工具、tool_search 与 delegate。
- * - tool_search：长尾能力按需加载的入口
- * - delegate：子代理编排，属于编排能力而非领域能力
+ * 分层守卫：默认工具集是编排层的「常驻面」，只允许放核心工具、tool_search，以及
+ * 编排能力（delegate 子代理、plan 长任务计划）。
  * 新增领域能力应通过扩展注册（direct 或 deferred），不要往这里加名字。
  */
 describe("分层守卫", () => {
-	it("默认工具集只含核心工具、tool_search 与 delegate", () => {
+	it("默认工具集只含核心工具、tool_search 与编排能力", () => {
 		expect([...DEFAULT_TOOL_NAMES].sort()).toEqual(
-			["bash", "delegate", "edit", "read", "recall", "remember", "set_core_memory", "tool_search", "write"].sort(),
+			[
+				"bash",
+				"delegate",
+				"edit",
+				"plan",
+				"read",
+				"recall",
+				"remember",
+				"set_core_memory",
+				"tool_search",
+				"write",
+			].sort(),
 		);
 	});
 
