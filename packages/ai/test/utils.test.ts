@@ -16,6 +16,11 @@ describe("pi-ai 工具函数", () => {
 	});
 
 	it("contentText 拼接文本块", () => {
-		expect(contentText([{ type: "text", text: "a" }, { type: "text", text: "b" }])).toBe("a\nb");
+		expect(
+			contentText([
+				{ type: "text", text: "a" },
+				{ type: "text", text: "b" },
+			]),
+		).toBe("a\nb");
 	});
 });

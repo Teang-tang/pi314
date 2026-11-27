@@ -80,10 +80,7 @@ function buildResult(subagent: Agent, toolCalls: number, options: SubagentOption
 /** Offline summary: last assistant text + sub-task statistics. */
 function defaultSummary(messages: AgentMessage[], toolCalls: number): string {
 	const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
-	const text =
-		lastAssistant?.role === "assistant"
-			? contentText(lastAssistant.content).trim()
-			: "";
+	const text = lastAssistant?.role === "assistant" ? contentText(lastAssistant.content).trim() : "";
 	const body = text.length > 0 ? text : "(子任务未产出文本)";
 	return `${body}\n\n[子任务共 ${messages.length} 条消息，执行了 ${toolCalls} 次工具调用]`;
 }
