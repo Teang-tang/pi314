@@ -133,4 +133,64 @@ describe("agent loop 事件序列", () => {
 		expect(events).toContain("tool_execution_end");
 		expect(callCount).toBe(2); // 第二轮在工具结果回填后
 	});
+
+	it("长度截断的消息不执行工具调用（fail-fast）", async () => {
+		let executed = false;
+		const echo = {
+			name: "echo",
+			label: "Echo",
+			description: "echo",
+			parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+			execute: async () => {
+				executed = true;
+				return { content: [{ type: "text" as const, text: "x" }], details: {} };
+			},
+		};
+
+		let round = 0;
+		const streamFn: StreamFn = async () => {
+			const stream = createAssistantMessageEventStream();
+			round++;
+			const isTruncated = round === 1;
+			const message = {
+				role: "assistant" as const,
+				content: isTruncated
+					? [{ type: "toolCall" as const, id: "c1", name: "echo", arguments: { text: "hi" } }]
+					: [{ type: "text" as const, text: "重试后完成" }],
+				api: "unknown" as const,
+				provider: "unknown" as const,
+				model: "test-model",
+				usage: EMPTY_USAGE,
+				stopReason: (isTruncated ? "length" : "stop") as "length" | "stop",
+				timestamp: Date.now(),
+			};
+			stream.push({ type: "done", reason: isTruncated ? "length" : "stop", message });
+			stream.end(message);
+			return stream;
+		};
+
+		const events: string[] = [];
+		const toolEndErrors: boolean[] = [];
+		await runAgentLoop(
+			[{ role: "user", content: [{ type: "text", text: "go" }], timestamp: 0 }],
+			{ messages: [], tools: [echo] },
+			{
+				model,
+				convertToLlm: (msgs) =>
+					msgs.filter(
+						(m) => m.role === "system" || m.role === "user" || m.role === "assistant" || m.role === "toolResult",
+					),
+			},
+			async (event) => {
+				events.push(event.type);
+				if (event.type === "tool_execution_end") toolEndErrors.push(event.isError);
+			},
+			undefined,
+			streamFn,
+		);
+
+		expect(executed).toBe(false); // 工具未被执行
+		expect(events).toContain("tool_execution_end");
+		expect(toolEndErrors).toEqual([true]); // 结果标记为错误，回灌给模型重发
+	});
 });
