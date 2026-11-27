@@ -4,8 +4,9 @@
  * reconnect or restart; the set survives restarts so nothing is answered twice.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
 
 const MAX_IDS = 1000;
 
@@ -47,7 +48,7 @@ function load(file: string): string[] {
 function save(file: string, ids: string[]): void {
 	try {
 		mkdirSync(dirname(file), { recursive: true });
-		writeFileSync(file, JSON.stringify(ids), "utf-8");
+		atomicWriteFileSync(file, JSON.stringify(ids));
 	} catch {
 		// Dedupe is best-effort; a write failure only risks a repeated reply.
 	}

@@ -3,7 +3,7 @@
  * serialized prompts, and a confirmation gate for destructive tools.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage, BeforeToolCallContext, BeforeToolCallResult } from "@earendil-works/pi-agent-core";
 import { contentText, type ImageContent } from "@earendil-works/pi-ai";
@@ -16,6 +16,7 @@ import { createAgentSession } from "../../core/sdk.ts";
 import { getDefaultSessionDir, SessionManager } from "../../core/session-manager.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { builtInExtensions } from "../../extensions/index.ts";
+import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
 import type { ApprovalRegistry } from "./approval.ts";
 import type { FeishuGatewayConfig, ImageMode } from "./config.ts";
 import { isDangerousShellCommand } from "./danger.ts";
@@ -66,7 +67,7 @@ function readIndex(cwd: string): SessionIndex {
 
 function writeIndex(cwd: string, index: SessionIndex): void {
 	mkdirSync(indexDir(cwd), { recursive: true });
-	writeFileSync(indexFile(cwd), `${JSON.stringify(index, null, 2)}\n`, "utf-8");
+	atomicWriteFileSync(indexFile(cwd), `${JSON.stringify(index, null, 2)}\n`);
 }
 
 function summarizeAction(toolName: string, args: unknown): string {
