@@ -83,8 +83,36 @@ interface EvalTask {
 
 结论：**不能只看准确率**。同样 pass@1 的两个 agent，可能成本差一个数量级、安全违规次数差一个量级。评测必须同时报告完成率、成本、步数、违规数。
 
-## 四、未来扩展
+## 四、运行方式
 
-- `eval/runner.ts`：加载 task 集，跑 agent loop，聚合 pass@1/成本/步数
-- `eval/tasks/`：内置 3–5 个小任务（如"给函数补单测"、"修一个类型错误"）
+实现在 `packages/coding-agent/src/eval/`，CLI 在 `src/cli/eval.ts`。
+
+```bash
+# L3 端到端：跑全部任务（需要模型鉴权，会产生真实费用）
+npm run eval -- --model deepseek/deepseek-chat
+
+# 只跑一个任务，保留失败现场
+npm run eval -- --model deepseek/deepseek-chat --task fix-off-by-one --keep
+
+# 写入 JSON 结果
+npm run eval -- --model deepseek/deepseek-chat --out run-2026-11-28.json
+
+# L2 轨迹回放：校验任意会话 JSONL 的结构不变量
+npm run eval -- --replay .pi/sessions/xxx.jsonl
+```
+
+**任务集**：三个确定性任务，全部用 `node test.js` 判定，离线可复现。
+
+| 任务 | 测什么 |
+|---|---|
+| `fix-off-by-one` | 定位并修复边界错误 |
+| `add-multiply` | 按契约新增函数并导出 |
+| `rename-across-files` | 跨文件重命名并同步调用点 |
+
+**输出**：每个任务的 PASS/FAIL、轮数、工具调用数、tokens、成本、耗时；汇总 pass@1、平均 token/成本/轮数。评测调用计入当日预算账本。
+
+## 五、未来扩展
+
 - CI 门禁：PR 前跑 L1 不变量 + 小 task 集，pass@1 低于阈值阻止合并
+- 灰度和 A/B：同一任务集对比两个模型或两次改动
+- 安全维度：统计被 `beforeToolCall` 拦截的次数，作为独立指标

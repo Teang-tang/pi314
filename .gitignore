@@ -50,6 +50,7 @@ plans/
 .pi/subagents/
 .pi/usage/
 .pi/gateway/
+eval/results/
 .pi/ocr/
 .pi/logs/
 .pi/mcp-servers/node_modules/
