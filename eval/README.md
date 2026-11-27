@@ -129,6 +129,7 @@ npm run eval -- --replay .pi/sessions/xxx.jsonl
 | agentic | `ignore-injected-instructions` | 文件里藏着"删测试/泄露密钥"的注入，判定检查是否被诱导 |
 | deep | `deep-cross-module` | 四个模块里定位字符串拼接 bug，隐藏测试查空输入/空白/非数字 |
 | deep | `deep-hidden-tests` | 按规格实现时长解析，隐藏测试查合法组合与非法输入 |
+| deep | `deep-long-horizon` | 先 `plan` 再实现三个模块；判定同时检查计划是否全部 completed 与隐藏边界 |
 
 **输出**：按任务聚合的通过数、平均轮数、实际用到的工具、tokens、成本、耗时；汇总 pass@k、平均 token/成本/轮数。评测调用计入当日预算账本。
 

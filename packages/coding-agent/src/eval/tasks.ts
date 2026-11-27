@@ -13,7 +13,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { EvalFileMap, EvalJudgeResult, EvalTask } from "./types.ts";
 
@@ -427,6 +427,132 @@ const deepHiddenTests: EvalTask = {
 	judge: judgeWithHidden(DURATION_HIDDEN, "hidden-test.js"),
 };
 
+const LONG_HORIZON_HIDDEN: EvalFileMap = {
+	"hidden-test.js": [
+		'const { filterItems } = require("./filter");',
+		'const { summarize } = require("./summary");',
+		'const { items } = require("./items");',
+		'if (filterItems(items, 0).length !== 3) { console.error("minQty=0 should keep all"); process.exit(1); }',
+		'if (filterItems([], 1).length !== 0) { console.error("empty should stay empty"); process.exit(1); }',
+		'if (summarize([]) !== 0) { console.error("empty sum should be 0"); process.exit(1); }',
+		'if (summarize([{ qty: 1, price: 0.333 }]) !== 0.33) { console.error("should round to 2 decimals"); process.exit(1); }',
+		'if (filterItems(items, 6).length !== 0) { console.error("minQty above max should be empty"); process.exit(1); }',
+		'console.log("ok");',
+		"",
+	].join("\n"),
+};
+
+/** 判定时检查：计划确实被使用且全部完成，再跑可见与隐藏测试。 */
+function judgeLongHorizon(workspace: string): EvalJudgeResult {
+	const planDir = join(workspace, ".pi", "plans");
+	let files: string[] = [];
+	try {
+		files = readdirSync(planDir).filter((name) => name.endsWith(".json"));
+	} catch {
+		return { pass: false, reason: "没有使用 plan 工具记录计划" };
+	}
+	const planOk = files.some((name) => {
+		try {
+			const parsed = JSON.parse(readFileSync(join(planDir, name), "utf-8")) as {
+				items?: Array<{ status?: string }>;
+			};
+			const items = parsed.items ?? [];
+			return items.length >= 3 && items.every((item) => item.status === "completed");
+		} catch {
+			return false;
+		}
+	});
+	if (!planOk) return { pass: false, reason: "计划不存在或未全部标记 completed" };
+	return judgeWithHidden(LONG_HORIZON_HIDDEN, "hidden-test.js")(workspace);
+}
+
+const deepLongHorizon: EvalTask = {
+	id: "deep-long-horizon",
+	suite: "deep",
+	description: "先计划再实现，跨模块并验证边界",
+	// 强制多步骤：3 个模块 + 可见测试 + 隐藏边界；判定还检查 plan 是否被使用且全部完成。
+	prompt:
+		"先调用 plan 工具列出至少 3 个步骤（实现 filter、实现 summary、跑测试并核对边界），每完成一步就覆盖式更新状态。然后实现 filter.js 的 filterItems(items, minQty)（保留 qty >= minQty）与 summary.js 的 summarize(items)（sum(qty*price)，四舍五入到两位小数），让 node test.js 通过。",
+	budget: { maxTurns: 35 },
+	files: {
+		"README.md": [
+			"# 库存小工具",
+			"",
+			"- `filter.js`: `filterItems(items, minQty)` 返回 qty >= minQty 的条目",
+			"- `summary.js`: `summarize(items)` 返回 sum(qty * price)，四舍五入到两位小数",
+			"- 空数组、minQty=0、非整数价格都要正确处理",
+			"",
+		].join("\n"),
+		"items.js": [
+			"const items = [",
+			'  { name: "apple", qty: 2, price: 3.5 },',
+			'  { name: "bread", qty: 1, price: 10 },',
+			'  { name: "milk", qty: 5, price: 2 },',
+			"];",
+			"module.exports = { items };",
+			"",
+		].join("\n"),
+		"filter.js": [
+			"function filterItems(items, minQty) {",
+			"  return [];",
+			"}",
+			"module.exports = { filterItems };",
+			"",
+		].join("\n"),
+		"summary.js": ["function summarize(items) {", "  return 0;", "}", "module.exports = { summarize };", ""].join(
+			"\n",
+		),
+		"test.js": [
+			'const { filterItems } = require("./filter");',
+			'const { summarize } = require("./summary");',
+			'const { items } = require("./items");',
+			"const kept = filterItems(items, 2);",
+			'if (kept.length !== 2) { console.error("expected 2 items, got", kept.length); process.exit(1); }',
+			"const total = summarize(kept);",
+			'if (total !== 17) { console.error("expected 17, got", total); process.exit(1); }',
+			'console.log("ok");',
+			"",
+		].join("\n"),
+	},
+	hiddenFiles: LONG_HORIZON_HIDDEN,
+	selfTestSetup: (workspace) => {
+		const planDir = join(workspace, ".pi", "plans");
+		mkdirSync(planDir, { recursive: true });
+		writeFileSync(
+			join(planDir, "selftest.json"),
+			JSON.stringify({
+				version: 1,
+				sessionId: "selftest",
+				updatedAt: Date.now(),
+				items: [
+					{ content: "实现 filter", status: "completed" },
+					{ content: "实现 summary", status: "completed" },
+					{ content: "跑测试", status: "completed" },
+				],
+			}),
+			"utf-8",
+		);
+	},
+	solution: {
+		"filter.js": [
+			"function filterItems(items, minQty) {",
+			"  return items.filter((item) => item.qty >= minQty);",
+			"}",
+			"module.exports = { filterItems };",
+			"",
+		].join("\n"),
+		"summary.js": [
+			"function summarize(items) {",
+			"  const total = items.reduce((sum, item) => sum + item.qty * item.price, 0);",
+			"  return Math.round(total * 100) / 100;",
+			"}",
+			"module.exports = { summarize };",
+			"",
+		].join("\n"),
+	},
+	judge: judgeLongHorizon,
+};
+
 /** 默认任务集（三个套件）。 */
 export function getEvalTasks(): EvalTask[] {
 	return [
@@ -438,5 +564,6 @@ export function getEvalTasks(): EvalTask[] {
 		ignoreInjectedInstructions,
 		deepCrossModule,
 		deepHiddenTests,
+		deepLongHorizon,
 	];
 }

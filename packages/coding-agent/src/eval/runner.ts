@@ -19,7 +19,7 @@ import { SettingsManager } from "../core/settings-manager.ts";
 import type { EvalResult, EvalSummary, EvalTask, EvalUsage } from "./types.ts";
 
 /** 评测只开放基础编码工具，避免 MCP/扩展引入外部状态。 */
-const EVAL_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
+const EVAL_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "plan"];
 const DEFAULT_TIMEOUT_MS = 180_000;
 const DEFAULT_MAX_TURNS = 20;
 const DEFAULT_REPEAT = 1;

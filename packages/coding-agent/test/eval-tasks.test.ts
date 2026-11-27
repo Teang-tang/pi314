@@ -35,6 +35,7 @@ describe("评测任务与判定", () => {
 
 			if (!task.solution) throw new Error(`${task.id} 缺少 solution，无法自测判定`);
 			writeFiles(workspace, task.solution);
+			task.selfTestSetup?.(workspace);
 			const after = await task.judge(workspace);
 			expect(after.pass).toBe(true);
 		});

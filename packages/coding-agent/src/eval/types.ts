@@ -29,6 +29,8 @@ export interface EvalTask {
 	solution?: EvalFileMap;
 	/** 隐藏测试文件：判定时才写入工作区，agent 看不到，用来验证泛化而不是“照着测试改”。 */
 	hiddenFiles?: EvalFileMap;
+	/** 仅用于判定自测（模拟 plan 等工具产物），CLI 运行时不使用。 */
+	selfTestSetup?: (workspace: string) => void;
 	/** 单任务预算覆盖。 */
 	budget?: { maxTurns?: number };
 	judge: (workspace: string) => EvalJudgeResult | Promise<EvalJudgeResult>;
