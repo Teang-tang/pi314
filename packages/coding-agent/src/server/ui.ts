@@ -107,7 +107,7 @@ export const CHAT_UI_HTML = `<!doctype html>
     setStatus('已连接', true);
     add('sys', 'system', '新会话 ' + data.id.slice(0, 8) + ' · ' + data.model);
   }
-  function handle(chunk, bubble) {
+  function handle(chunk, wrap) {
     var event = 'message', data = '';
     chunk.split('\\n').forEach(function (line) {
       if (line.indexOf('event: ') === 0) event = line.slice(7);
@@ -115,8 +115,11 @@ export const CHAT_UI_HTML = `<!doctype html>
     });
     if (!data) return;
     var payload; try { payload = JSON.parse(data); } catch (e) { return; }
-    if (event === 'delta') { bubble.bubble.textContent += payload.text; }
-    else if (event === 'tool') { addTool(bubble, payload); }
+    if (event === 'delta') {
+      var target = wrap.querySelector('.bubble');
+      if (!target) return;
+      target.textContent += payload.text;
+    } else if (event === 'tool') { addTool(wrap, payload); }
     else if (event === 'done') { add('meta', 'usage', payload.tokens + ' tokens · $' + Number(payload.cost).toFixed(4)); }
     else if (event === 'error') { add('sys', 'error', payload.message); }
   }

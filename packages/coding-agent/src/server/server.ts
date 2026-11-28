@@ -147,7 +147,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 		}
 
 		if (url.pathname === "/" && req.method === "GET") {
-			res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+			// 不缓存页面，避免修好 UI 后浏览器还拿旧脚本。
+			res.writeHead(200, {
+				"Content-Type": "text/html; charset=utf-8",
+				"Cache-Control": "no-store",
+			});
 			res.end(CHAT_UI_HTML);
 			return;
 		}
