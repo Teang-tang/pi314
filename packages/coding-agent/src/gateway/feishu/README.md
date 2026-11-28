@@ -52,6 +52,17 @@
 
 设计取舍：调度器只负责「什么时候触发」，不关心消息怎么发；任务持久化在文件里，网关重启后继续有效。
 
+## 语音
+
+- **语音输入**：收到语音消息 → 下载 opus → `SenseVoiceSmall` 转写 → 作为本轮输入
+- **语音回复**：`FEISHU_VOICE_REPLY=mirror`（默认，语音进语音出）/ `always` / `off`
+- **长回复**：超过 `FEISHU_TTS_SUMMARY_THRESHOLD`（默认 180 字）先做口语摘要再念，完整文字仍会补发；摘要失败则截断
+- **降级**：合成或发送失败自动改为文字，不会让用户收不到回复
+- **格式**：合成直接请求 `opus` 48kHz，飞书语音消息可直接使用，不需要 ffmpeg
+- **转写兜底**：优先直传 opus；失败且本机有 ffmpeg（或配置 `FFMPEG_PATH`）时转 mp3 重试
+
+配置项：`ASR_API_URL` / `ASR_MODEL` / `ASR_API_KEY` / `TTS_API_URL` / `TTS_MODEL` / `TTS_VOICE` / `TTS_API_KEY`，缺省复用 `EMBEDDING_API_KEY` 指向的 SiliconFlow。临时语音不落盘到项目内，日志只记字节数与转写长度。
+
 ## 发送文件
 
 在飞书里说「把 D:/docs/report.pdf 发给我」，agent 调用 `send_file` 把本机文件上传并发到当前会话：

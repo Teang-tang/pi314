@@ -6,7 +6,7 @@
 
 import { createReadStream, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import { contentText, type ImageContent, normalizeContext } from "@earendil-works/pi-ai";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { checkBudget, formatBudgetStatus } from "../../core/cost/usage-ledger.ts";
@@ -16,7 +16,17 @@ import { type ProactiveJob, readJobs } from "../../extensions/proactive/store.ts
 import { detectSupportedImageMimeType } from "../../utils/mime.ts";
 import { ApprovalRegistry } from "./approval.ts";
 import { parseApprovalReply } from "./approval-reply.ts";
-import { FeishuAgentBridge } from "./bridge.ts";
+import {
+	buildSpeechText,
+	convertToMp3,
+	extractAudioFileKey,
+	hasFfmpeg,
+	shouldReplyWithVoice,
+	speechEndpoints,
+	synthesizeSpeech,
+	transcribeAudio,
+} from "./audio.ts";
+import { FeishuAgentBridge, type SendReply } from "./bridge.ts";
 import type { FeishuGatewayConfig } from "./config.ts";
 import { acquireGatewayLock } from "./lock.ts";
 import { extractImageKey, extractTextContent, normalizeForCompare, splitChatText } from "./messages.ts";
@@ -55,6 +65,45 @@ async function downloadImage(client: Lark.Client, messageId: string, fileKey: st
 	const mimeType = detectSupportedImageMimeType(buffer);
 	if (!mimeType) throw new Error("不支持的图片格式（支持 jpeg/png/gif/webp/bmp）");
 	return { type: "image", data: buffer.toString("base64"), mimeType };
+}
+
+const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+
+/** 下载语音/文件消息的资源（飞书对非图片资源统一用 type=file）。 */
+async function downloadFileResource(client: Lark.Client, messageId: string, fileKey: string): Promise<Buffer> {
+	const resource = await client.im.messageResource.get({
+		params: { type: "file" },
+		path: { message_id: messageId, file_key: fileKey },
+	});
+	return new Promise<Buffer>((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		let size = 0;
+		const stream = resource.getReadableStream();
+		stream.on("data", (chunk: Buffer) => {
+			size += chunk.length;
+			if (size > MAX_AUDIO_BYTES) {
+				stream.destroy(new Error("语音超过 50MB，未处理"));
+				return;
+			}
+			chunks.push(chunk);
+		});
+		stream.on("end", () => resolve(Buffer.concat(chunks)));
+		stream.on("error", reject);
+	});
+}
+
+/** 上传 opus 并发送语音消息。 */
+async function sendVoice(client: Lark.Client, chatId: string, audio: Buffer): Promise<void> {
+	const uploaded = await client.im.file.create({
+		data: { file_type: "opus", file_name: `reply-${Date.now()}.opus`, file: audio },
+	});
+	const fileKey = uploaded?.file_key;
+	if (!fileKey) throw new Error("语音上传失败：未返回 file_key");
+	const response = await client.im.message.create({
+		params: { receive_id_type: "chat_id" },
+		data: { receive_id: chatId, msg_type: "audio", content: JSON.stringify({ file_key: fileKey }) },
+	});
+	if (response.code !== 0) throw new Error(`发送语音失败 code=${response.code} msg=${response.msg}`);
 }
 
 export interface RunningFeishuGateway {
@@ -144,7 +193,54 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 		console.log(`[${new Date().toISOString()}] file chat=${chatId} name=${attachment.name} size=${attachment.size}`);
 	};
 
-	const bridge = new FeishuAgentBridge(config, approvals, modelRuntime, sendText, sendFile);
+	const summarizeForSpeech = async (text: string, chatId: string): Promise<string | undefined> => {
+		const model = bridge.modelFor(chatId) ?? modelRuntime.getModels()[0];
+		if (!model) return undefined;
+		try {
+			const stream = await modelRuntime.streamSimple(
+				model,
+				normalizeContext({
+					systemPrompt: `把下面的回复改写成不超过 ${config.ttsSummaryChars} 字的中文口语摘要。只输出摘要本身，不要解释，不要用 Markdown。`,
+					messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }],
+				}),
+				{ signal: AbortSignal.timeout(15_000) },
+			);
+			const result = await stream.result();
+			const summary = contentText(result.content).trim();
+			return summary || undefined;
+		} catch (error) {
+			console.error("语音摘要失败:", error);
+			return undefined;
+		}
+	};
+
+	let bridge!: FeishuAgentBridge;
+	const sendReply: SendReply = async (chatId, text, inputWasVoice) => {
+		if (!shouldReplyWithVoice(config.voiceReply, inputWasVoice)) {
+			await sendText(chatId, text);
+			return;
+		}
+		try {
+			const speech = await buildSpeechText(text, {
+				threshold: config.ttsSummaryThreshold,
+				maxChars: config.ttsSummaryChars,
+				summarize: (longText) => summarizeForSpeech(longText, chatId),
+			});
+			if (!speech.text) {
+				await sendText(chatId, text);
+				return;
+			}
+			const audio = await synthesizeSpeech(speechEndpoints(config), speech.text, fetch, AbortSignal.timeout(60_000));
+			await sendVoice(client, chatId, audio);
+			// 摘要不是全文时补发文字；短回复只发语音。
+			if (speech.summarized) await sendText(chatId, text);
+		} catch (error) {
+			console.error("语音回复失败，降级为文字:", error);
+			await sendText(chatId, text);
+		}
+	};
+
+	bridge = new FeishuAgentBridge(config, approvals, modelRuntime, sendText, sendFile, sendReply);
 
 	// 主动任务：agent 通过 schedule_push 写进 .pi/proactive.json，这里按 cron/一次性时间触发。
 	const latestChatId = (): string | undefined => {
@@ -247,6 +343,41 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 				void sendText(message.chat_id, "已取消。").catch(() => {});
 				return;
 			}
+		}
+
+		if (message.message_type === "audio") {
+			const fileKey = extractAudioFileKey(message.content ?? "");
+			if (!fileKey) {
+				void sendText(message.chat_id, "语音消息缺少 file_key，无法下载。").catch(() => {});
+				return;
+			}
+			try {
+				const audio = await downloadFileResource(client, message.message_id, fileKey);
+				let transcript: string;
+				try {
+					transcript = await transcribeAudio(speechEndpoints(config), audio, "voice.opus");
+				} catch (first) {
+					if (!(await hasFfmpeg(config.ffmpegPath ?? "ffmpeg"))) throw first;
+					console.log(`[${new Date().toISOString()}] 语音直传失败，改用 ffmpeg 转码重试`);
+					const mp3 = await convertToMp3(audio, config.ffmpegPath ?? "ffmpeg");
+					transcript = await transcribeAudio(speechEndpoints(config), mp3, "voice.mp3");
+				}
+				if (!transcript.trim()) {
+					void sendText(message.chat_id, "语音里没有识别到内容，请再说一遍或发文字。").catch(() => {});
+					return;
+				}
+				console.log(
+					`[${new Date().toISOString()}] voice chat=${message.chat_id} bytes=${audio.length} chars=${transcript.length}`,
+				);
+				bridge.submit(message.chat_id, async () => ({ text: transcript, voice: true }));
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				void sendText(
+					message.chat_id,
+					`语音转写失败：${reason}\n可以直接发文字；本机安装 ffmpeg 后会自动转码重试。`,
+				).catch(() => {});
+			}
+			return;
 		}
 
 		if (message.message_type === "image") {

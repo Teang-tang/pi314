@@ -28,6 +28,23 @@ export interface FeishuGatewayConfig {
 	ocrLangs: string;
 	/** Where tesseract.js caches its language data. */
 	ocrCachePath: string;
+	/** 语音转写（OpenAI 兼容 /audio/transcriptions）。 */
+	asrApiUrl: string;
+	asrModel: string;
+	asrApiKey: string | undefined;
+	/** 语音合成（OpenAI 兼容 /audio/speech）。 */
+	ttsApiUrl: string;
+	ttsModel: string;
+	ttsVoice: string;
+	ttsApiKey: string | undefined;
+	/** 何时用语音回复：off 不用，mirror 语音进语音出，always 总是。 */
+	voiceReply: "off" | "mirror" | "always";
+	/** 超过多少字改为念摘要。 */
+	ttsSummaryThreshold: number;
+	/** 摘要/截断的最大字数。 */
+	ttsSummaryChars: number;
+	/** 可选的 ffmpeg 路径；转写兜底时才用。 */
+	ffmpegPath?: string;
 }
 
 function splitList(value: string | undefined): string[] {
@@ -63,6 +80,17 @@ export function loadFeishuGatewayConfig(cwd = process.cwd()): FeishuGatewayConfi
 	const ocrLangs = process.env.FEISHU_OCR_LANGS?.trim() || "chi_sim+eng";
 	const resolvedCwd = resolvePath(cwd);
 
+	// 语音默认复用 SiliconFlow；ASR/TTS 都可以各自覆盖。
+	const sharedKey = process.env.EMBEDDING_API_KEY?.trim() || undefined;
+	const asrApiUrl = process.env.ASR_API_URL?.trim() || "https://api.siliconflow.cn/v1/audio/transcriptions";
+	const asrModel = process.env.ASR_MODEL?.trim() || "FunAudioLLM/SenseVoiceSmall";
+	const ttsApiUrl = process.env.TTS_API_URL?.trim() || "https://api.siliconflow.cn/v1/audio/speech";
+	const ttsModel = process.env.TTS_MODEL?.trim() || "FunAudioLLM/CosyVoice2-0.5B";
+	const ttsVoice = process.env.TTS_VOICE?.trim() || "FunAudioLLM/CosyVoice2-0.5B:alex";
+	const voiceReply = parseVoiceReply(process.env.FEISHU_VOICE_REPLY);
+	const ttsSummaryThreshold = positiveInt(process.env.FEISHU_TTS_SUMMARY_THRESHOLD, 180);
+	const ttsSummaryChars = positiveInt(process.env.FEISHU_TTS_SUMMARY_CHARS, 80);
+
 	return {
 		appId,
 		appSecret,
@@ -76,7 +104,29 @@ export function loadFeishuGatewayConfig(cwd = process.cwd()): FeishuGatewayConfi
 		visionApiKey,
 		ocrLangs,
 		ocrCachePath: join(resolvedCwd, CONFIG_DIR_NAME, "ocr"),
+		asrApiUrl,
+		asrModel,
+		asrApiKey: process.env.ASR_API_KEY?.trim() || sharedKey,
+		ttsApiUrl,
+		ttsModel,
+		ttsVoice,
+		ttsApiKey: process.env.TTS_API_KEY?.trim() || sharedKey,
+		voiceReply,
+		ttsSummaryThreshold,
+		ttsSummaryChars,
+		ffmpegPath: process.env.FFMPEG_PATH?.trim() || undefined,
 	};
+}
+
+function parseVoiceReply(value: string | undefined): "off" | "mirror" | "always" {
+	const mode = value?.trim().toLowerCase();
+	if (mode === "off" || mode === "always") return mode;
+	return "mirror";
+}
+
+function positiveInt(value: string | undefined, fallback: number): number {
+	const parsed = Number(value);
+	return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function parseImageMode(value: string | undefined): ImageMode {

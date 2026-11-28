@@ -115,13 +115,18 @@ export type SendText = (chatId: string, text: string) => Promise<void>;
 export interface GatewayTurn {
 	text: string;
 	images?: ImageContent[];
+	/** 本轮输入是否来自语音，用于“语音对语音”的回复策略。 */
+	voice?: boolean;
 }
+
+export type SendReply = (chatId: string, text: string, inputWasVoice: boolean) => Promise<void>;
 
 export class FeishuAgentBridge {
 	private readonly config: FeishuGatewayConfig;
 	private readonly approvals: ApprovalRegistry;
 	private readonly sendText: SendText;
 	private readonly sendFile: SendFileHandler;
+	private readonly sendReply: SendReply;
 	private readonly modelRuntime: ModelRuntime;
 	private readonly sessions = new Map<string, AgentSession>();
 	private readonly chains = new Map<string, Promise<void>>();
@@ -137,12 +142,14 @@ export class FeishuAgentBridge {
 		modelRuntime: ModelRuntime,
 		sendText: SendText,
 		sendFile: SendFileHandler,
+		sendReply: SendReply,
 	) {
 		this.config = config;
 		this.approvals = approvals;
 		this.modelRuntime = modelRuntime;
 		this.sendText = sendText;
 		this.sendFile = sendFile;
+		this.sendReply = sendReply;
 		this.index = readIndex(config.cwd);
 	}
 
@@ -201,8 +208,8 @@ export class FeishuAgentBridge {
 
 	private async run(chatId: string, turn: () => Promise<GatewayTurn>): Promise<void> {
 		const session = await this.getSession(chatId);
-		const { text, images } = await turn();
-		const prepared = await this.prepareTurn(session, text, images);
+		const gatewayTurn = await turn();
+		const prepared = await this.prepareTurn(session, gatewayTurn.text, gatewayTurn.images);
 		const before = session.messages.length;
 		const progress = this.startProgress(chatId, session);
 		try {
@@ -215,7 +222,7 @@ export class FeishuAgentBridge {
 		}
 		const turnMessages = session.messages.slice(before);
 		const reply = extractAssistantText(turnMessages);
-		await this.sendText(chatId, reply || "（没有产生文本回复）");
+		await this.sendReply(chatId, reply || "（没有产生文本回复）", gatewayTurn.voice === true);
 		this.reflect(session, turnMessages);
 	}
 
@@ -272,6 +279,11 @@ export class FeishuAgentBridge {
 				unsubscribe();
 			},
 		};
+	}
+
+	/** 当前会话使用的模型；语音摘要等旁路调用复用它。 */
+	modelFor(chatId: string) {
+		return this.sessions.get(chatId)?.model;
 	}
 
 	/** 中止该 chat 当前正在执行的任务；返回是否存在会话。 */
