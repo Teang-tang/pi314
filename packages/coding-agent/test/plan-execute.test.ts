@@ -5,7 +5,9 @@ import type { Model } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	classifyFailure,
+	computeReadyIndices,
 	createPlanExecuteToolDefinition,
+	type PhaseStatus,
 	parsePlanResponse,
 	parseVerify,
 } from "../src/core/tools/plan-execute.ts";
@@ -49,16 +51,42 @@ function createTool() {
 describe("Plan-and-Execute 解析", () => {
 	it("从代码围栏或纯文本里抽出计划", () => {
 		const fenced = '```json\n{"steps":[{"title":"实现 A","detail":"改 a.js","acceptance":"node test.js"}]}\n```';
-		expect(parsePlanResponse(fenced)).toEqual([{ title: "实现 A", detail: "改 a.js", acceptance: "node test.js" }]);
+		expect(parsePlanResponse(fenced)).toEqual([
+			{ title: "实现 A", detail: "改 a.js", acceptance: "node test.js", dependsOn: [] },
+		]);
 
 		const bare = '{"steps":[{"title":"第一步"}]}';
-		expect(parsePlanResponse(bare)?.[0]).toEqual({ title: "第一步", detail: "第一步", acceptance: "" });
+		expect(parsePlanResponse(bare)?.[0]).toEqual({
+			title: "第一步",
+			detail: "第一步",
+			acceptance: "",
+			dependsOn: [],
+		});
+	});
+
+	it("依赖：缺省前一步，显式 [] 允许并行，越界依赖被丢弃", () => {
+		const steps = parsePlanResponse(
+			JSON.stringify({
+				steps: [{ title: "A", dependsOn: [] }, { title: "B" }, { title: "C", dependsOn: [0, 1, 9] }],
+			}),
+		);
+		expect(steps?.map((step) => step.dependsOn)).toEqual([[], [0], [0, 1]]);
 	});
 
 	it("非法输出返回 undefined", () => {
 		expect(parsePlanResponse("我不会")).toBeUndefined();
 		expect(parsePlanResponse('{"steps":[]}')).toBeUndefined();
 		expect(parsePlanResponse('{"steps":[{"detail":"no title"}]}')).toBeUndefined();
+	});
+
+	it("按依赖计算可执行步骤", () => {
+		const steps = [{ dependsOn: [] }, { dependsOn: [] }, { dependsOn: [0, 1] }];
+		const statuses: PhaseStatus[] = ["pending", "pending", "pending"];
+		expect(computeReadyIndices(steps, statuses)).toEqual([0, 1]);
+		statuses[0] = "completed";
+		expect(computeReadyIndices(steps, statuses)).toEqual([1]);
+		statuses[1] = "completed";
+		expect(computeReadyIndices(steps, statuses)).toEqual([2]);
 	});
 
 	it("验收失败分类", () => {

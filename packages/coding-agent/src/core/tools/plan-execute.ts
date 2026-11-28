@@ -2,8 +2,8 @@
  * plan_execute：真正的 Plan-and-Execute 编排，而不是“在 ReAct 里记个笔记”。
  *
  * 流程：
- *   1. 规划器（无工具的独立子代理）把任务拆成 3–8 步，每步带可运行验收命令
- *   2. 执行器（独立上下文子代理）只做当前步骤
+ *   1. 规划器（无工具的独立子代理）把任务拆成 3–8 步，每步带可运行验收命令与依赖
+ *   2. 执行器（独立上下文子代理）只做当前步骤；彼此独立的步骤并行执行（上限 3）
  *   3. 编排器用同一套 bash 工具运行验收命令（走参数校验与 beforeToolCall 审批门），
  *      按退出码与输出判定成败，不采信执行器自报
  *   4. 失败 → 带分类后的证据重新规划剩余步骤（有上限）
@@ -33,12 +33,19 @@ export interface PlanStep {
 	detail: string;
 	/** 可运行的验收命令；空字符串表示靠执行器自检。 */
 	acceptance: string;
+	/** 依赖的步骤下标（必须小于自身下标）；为空表示可与其它步骤并行。 */
+	dependsOn: number[];
 }
+
+export type PhaseStatus = "pending" | "running" | "completed" | "failed";
 
 const PLANNER_SYSTEM = `你是任务规划器。把用户任务拆成 3–8 个可独立执行、可验证的步骤。
 每一步：目标是单一动作；验收必须是能运行的命令（例如 node test.js、npm test），不要写"检查一下"这类不可执行的验收。
+dependsOn 是依赖的步骤下标（从 0 开始，只能引用更早的步骤）：
+- 真正有顺序依赖时才写，例如"跑测试"依赖"实现功能"
+- 彼此独立、可以同时做的步骤写 "dependsOn": []，它们会并行执行
 只输出严格 JSON，不要解释，不要代码围栏：
-{"steps":[{"title":"...","detail":"...","acceptance":"..."}]}`;
+{"steps":[{"title":"...","detail":"...","acceptance":"...","dependsOn":[]}]}`;
 
 const EXECUTOR_SYSTEM = `你是步骤执行器。只完成当前步骤，不要扩大范围。
 - 先用 read/grep/find 了解现状，再修改
@@ -52,6 +59,8 @@ const DEFAULT_STEP_TIMEOUT_MS = 150_000;
 const DEFAULT_MAX_REPLANS = 2;
 const PLANNER_TIMEOUT_MS = 60_000;
 const DEFAULT_VERIFY_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_CONCURRENT_STEPS = 3;
+const MAX_CONCURRENT_LIMIT = 5;
 
 /** 验收失败分类，用于给重规划器更准确的原因。 */
 export type FailureClass =
@@ -88,6 +97,8 @@ export interface PlanExecuteOptions {
 	stepTimeoutMs?: number;
 	maxReplans?: number;
 	verifyTimeoutMs?: number;
+	/** 独立步骤的并行上限，默认 3，硬上限 5。 */
+	maxConcurrentSteps?: number;
 }
 
 const planExecuteSchema = Type.Object({
@@ -101,6 +112,9 @@ export interface PlanExecuteDetails {
 	completed: number;
 	total: number;
 	replans: number;
+	phases: number;
+	/** 实际发生过并行的批次数量（batch 内步骤数 > 1）。 */
+	parallelBatches: number;
 	/** 通过验收命令独立验证的步骤数。 */
 	verified: number;
 	/** 没有验收命令、只能依赖执行器自检的步骤数。 */
@@ -141,12 +155,19 @@ export function parsePlanResponse(text: string): PlanStep[] | undefined {
 		const steps: PlanStep[] = [];
 		for (const raw of parsed.steps) {
 			if (typeof raw !== "object" || raw === null) continue;
-			const step = raw as { title?: unknown; detail?: unknown; acceptance?: unknown };
+			const step = raw as { title?: unknown; detail?: unknown; acceptance?: unknown; dependsOn?: unknown };
 			if (typeof step.title !== "string" || step.title.trim().length === 0) continue;
+			const index = steps.length;
+			// 缺省依赖前一步（保守、保持原有时序）；显式 [] 才允许并行。
+			const declared = Array.isArray(step.dependsOn)
+				? step.dependsOn.filter((value): value is number => Number.isInteger(value))
+				: [index - 1];
+			const dependsOn = [...new Set(declared)].filter((value) => value >= 0 && value < index).sort((a, b) => a - b);
 			steps.push({
 				title: step.title.trim(),
 				detail: typeof step.detail === "string" ? step.detail.trim() : step.title.trim(),
 				acceptance: typeof step.acceptance === "string" ? step.acceptance.trim() : "",
+				dependsOn,
 			});
 			if (steps.length >= MAX_STEPS_LIMIT) break;
 		}
@@ -163,8 +184,17 @@ export function parseVerify(summary: string): "PASS" | "FAIL" {
 	return last?.toUpperCase().includes("PASS") ? "PASS" : "FAIL";
 }
 
-function toPlanItems(steps: readonly PlanStep[], statuses: PlanItem["status"][]): PlanItem[] {
-	return steps.map((step, index) => ({ content: step.title, status: statuses[index] ?? "pending" }));
+/** 当前可以执行的步骤：pending 且所有依赖已完成。 */
+export function computeReadyIndices(
+	steps: readonly { dependsOn: readonly number[] }[],
+	statuses: readonly PhaseStatus[],
+): number[] {
+	const ready: number[] = [];
+	for (let index = 0; index < steps.length; index++) {
+		if (statuses[index] !== "pending") continue;
+		if (steps[index].dependsOn.every((dep) => statuses[dep] === "completed")) ready.push(index);
+	}
+	return ready;
 }
 
 export function createPlanExecuteToolDefinition(
@@ -174,6 +204,7 @@ export function createPlanExecuteToolDefinition(
 	const maxTurnsPerStep = options.maxTurnsPerStep ?? DEFAULT_MAX_TURNS_PER_STEP;
 	const stepTimeoutMs = options.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
 	const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
+	const maxConcurrent = Math.min(options.maxConcurrentSteps ?? DEFAULT_MAX_CONCURRENT_STEPS, MAX_CONCURRENT_LIMIT);
 	const executorTools = options.buildTools(["read", "write", "edit", "bash", "grep", "find", "ls"]);
 	const bashTool = executorTools.find((tool) => tool.name === "bash");
 	const verifyTimeoutMs = options.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
@@ -239,7 +270,7 @@ export function createPlanExecuteToolDefinition(
 		name: "plan_execute",
 		label: "Plan & execute",
 		description:
-			"用 Plan-and-Execute 方式完成复杂任务：先独立规划成可验证步骤，再逐步在隔离上下文里执行，失败会自动重新规划。适合 3 步以上、需要多轮工具调用、希望过程可审计的任务。简单任务直接做，不要用它。",
+			"用 Plan-and-Execute 方式完成复杂任务：先独立规划成可验证步骤，再按依赖并行/串行执行，失败自动重新规划。适合 3 步以上、需要多轮工具调用、希望过程可审计的任务。简单任务直接做，不要用它。",
 		parameters: planExecuteSchema,
 		execute: async (_toolCallId, params, signal, onUpdate) => {
 			const task = params.task.trim();
@@ -249,14 +280,16 @@ export function createPlanExecuteToolDefinition(
 
 			const usage: Usage = structuredClone(EMPTY_USAGE);
 			const sessionId = options.getSessionId();
+			const completedTitles: string[] = [];
 			const completedNotes: string[] = [];
-			let replans = 0;
-			let steps: PlanStep[] = [];
-			let total = 0;
 			let completed = 0;
 			let verified = 0;
 			let unverified = 0;
+			let replans = 0;
+			let phases = 0;
+			let parallelBatches = 0;
 			let failed = false;
+			let total = 0;
 
 			const progress = (text: string): void => {
 				onUpdate?.({ content: [{ type: "text", text }], details: {} as PlanExecuteDetails });
@@ -267,36 +300,30 @@ export function createPlanExecuteToolDefinition(
 			const planned = await callPlanner(model, `任务：${task}\n\n工作目录：${options.cwd}\n请输出计划 JSON。`);
 			if (!planned) throw new Error("规划失败：模型没有返回合法 JSON 计划");
 			addUsage(usage, planned.usage);
-			steps = planned.steps.slice(0, maxSteps);
-			total = steps.length;
-			updatePlan(
-				sessionId,
-				toPlanItems(
-					steps,
-					steps.map(() => "pending"),
-				),
-				options.cwd,
-			);
 
-			// 2. 逐步执行
-			for (let index = 0; index < steps.length; index++) {
-				if (signal?.aborted) {
-					failed = true;
-					break;
-				}
-				const step = steps[index];
-				progress(`步骤 ${index + 1}/${steps.length}：${step.title}`);
-				updatePlan(
-					sessionId,
-					toPlanItems(
-						steps,
-						steps.map((_, position) =>
-							position < index ? "completed" : position === index ? "in_progress" : "pending",
-						),
-					),
-					options.cwd,
-				);
+			let phase: PlanStep[] = planned.steps.slice(0, maxSteps);
+			let phaseStatus: PhaseStatus[] = phase.map(() => "pending");
+			total = phase.length;
 
+			const persist = (): void => {
+				const items: PlanItem[] = [
+					...completedTitles.map((title) => ({ content: title, status: "completed" as const })),
+					...phase.map((step, index) => ({
+						content: step.title,
+						status:
+							phaseStatus[index] === "completed"
+								? ("completed" as const)
+								: phaseStatus[index] === "running"
+									? ("in_progress" as const)
+									: ("pending" as const),
+					})),
+				];
+				updatePlan(sessionId, items, options.cwd);
+			};
+			persist();
+
+			const executeStep = async (index: number): Promise<{ ok: boolean; evidence: string; verified: boolean }> => {
+				const step = phase[index];
 				const brief = [
 					`整体任务：${task}`,
 					completedNotes.length > 0 ? `已完成步骤：\n${completedNotes.join("\n")}` : "",
@@ -320,53 +347,88 @@ export function createPlanExecuteToolDefinition(
 				});
 				addUsage(usage, executed.usage);
 
-				// 编排器独立运行验收；没有验收命令时才退回执行器自检，并明确标记为未验证。
-				let verdict: "PASS" | "FAIL";
-				let evidence: string;
-				let stepVerified = false;
 				if (step.acceptance) {
 					const check = await runAcceptance(step.acceptance, index, signal);
-					verdict = check.ok ? "PASS" : "FAIL";
-					stepVerified = check.ok;
-					evidence = check.ok
-						? `验收通过：${step.acceptance}`
-						: `验收失败（${check.class}，exit ${check.exitCode}）：\n${check.output.slice(-2000)}`;
-				} else {
-					verdict = parseVerify(executed.summary);
-					evidence = "无验收命令：按执行器自检判定（未独立验证）";
+					return {
+						ok: check.ok,
+						verified: check.ok,
+						evidence: check.ok
+							? `验收通过：${step.acceptance}`
+							: `验收失败（${check.class}，exit ${check.exitCode}）：\n${check.output.slice(-2000)}`,
+					};
+				}
+				const verdict = parseVerify(executed.summary);
+				return {
+					ok: verdict === "PASS",
+					verified: false,
+					evidence:
+						verdict === "PASS"
+							? "无验收命令：按执行器自检通过（未独立验证）"
+							: `无验收命令且执行器自检失败：\n${executed.summary.slice(0, 1200)}`,
+				};
+			};
+
+			// 2. 按 DAG 执行；每个 phase 内独立步骤并行。
+			while (true) {
+				phases++;
+				let failedIndex: number | undefined;
+				let failureEvidence = "";
+
+				while (true) {
+					if (signal?.aborted) {
+						failed = true;
+						break;
+					}
+					const ready = computeReadyIndices(phase, phaseStatus);
+					if (ready.length === 0) {
+						if (phaseStatus.every((status) => status === "completed")) break;
+						failedIndex = phase.findIndex((_, index) => phaseStatus[index] !== "completed");
+						failureEvidence = "步骤依赖无法满足：存在环，或依赖的步骤失败";
+						break;
+					}
+					const batch = ready.slice(0, maxConcurrent);
+					if (batch.length > 1) parallelBatches++;
+					for (const index of batch) phaseStatus[index] = "running";
+					persist();
+					progress(`并行执行：${batch.map((index) => phase[index].title).join("、")}`);
+
+					const results = await Promise.all(batch.map((index) => executeStep(index)));
+					for (let offset = 0; offset < batch.length; offset++) {
+						const index = batch[offset];
+						const result = results[offset];
+						phaseStatus[index] = result.ok ? "completed" : "failed";
+						if (result.ok) {
+							completed++;
+							completedTitles.push(phase[index].title);
+							completedNotes.push(`- ${phase[index].title}：${result.evidence}`);
+							if (result.verified) verified++;
+							else unverified++;
+						} else if (failedIndex === undefined) {
+							failedIndex = index;
+							failureEvidence = result.evidence;
+						}
+					}
+					persist();
+					if (failedIndex !== undefined) break;
 				}
 
-				if (verdict === "PASS") {
-					completed++;
-					if (stepVerified) verified++;
-					else unverified++;
-					completedNotes.push(`- ${step.title}：${evidence}`);
-					updatePlan(
-						sessionId,
-						toPlanItems(
-							steps,
-							steps.map((_, position) => (position <= index ? "completed" : "pending")),
-						),
-						options.cwd,
-					);
-					continue;
-				}
+				if (failedIndex === undefined) break; // phase 全部完成
+				if (failed) break;
 
-				// 3. 失败 → 重新规划剩余步骤
+				// 3. 失败 → 重新规划当前 phase 未完成的步骤
 				if (replans >= maxReplans) {
 					failed = true;
 					break;
 				}
 				replans++;
-				progress(`步骤「${step.title}」未通过，重新规划剩余步骤…`);
+				progress(`步骤「${phase[failedIndex].title}」未通过，重新规划剩余步骤…`);
 				const replanned = await callPlanner(
 					model,
 					[
 						`整体任务：${task}`,
 						`已完成：\n${completedNotes.join("\n") || "(无)"}`,
-						`失败步骤：${step.title}`,
-						`失败证据：\n${evidence.slice(0, 1200)}`,
-						`执行器摘要：\n${executed.summary.slice(0, 800)}`,
+						`失败步骤：${phase[failedIndex].title}`,
+						`失败证据：\n${failureEvidence.slice(0, 1200)}`,
 						`已用重规划次数：${replans}/${maxReplans}`,
 						"请只输出剩余步骤的 JSON（不要重复已完成的步骤）。",
 					].join("\n\n"),
@@ -377,19 +439,10 @@ export function createPlanExecuteToolDefinition(
 				}
 				addUsage(usage, replanned.usage);
 				const remaining = replanned.steps.slice(0, Math.max(1, maxSteps - completed));
-				steps = [...steps.slice(0, index), ...remaining];
+				phase = remaining;
+				phaseStatus = phase.map(() => "pending");
 				total = completed + remaining.length;
-				updatePlan(
-					sessionId,
-					toPlanItems(
-						steps,
-						steps.map((_, position) =>
-							position < index ? "completed" : position === index ? "in_progress" : "pending",
-						),
-					),
-					options.cwd,
-				);
-				index--; // 用新计划替换当前步骤后重试
+				persist();
 			}
 
 			recordUsage(usage, options.cwd);
@@ -398,6 +451,7 @@ export function createPlanExecuteToolDefinition(
 				allDone ? `已完成计划：${completed}/${total} 步` : `计划未完成：${completed}/${total} 步`,
 				...completedNotes,
 				replans > 0 ? `重规划 ${replans} 次` : "",
+				parallelBatches > 0 ? `并行批次 ${parallelBatches}` : "",
 				`独立验证 ${verified} 步${unverified > 0 ? `，未验证 ${unverified} 步` : ""}`,
 				`${usage.totalTokens} tokens · $${usage.cost.total.toFixed(4)}`,
 			].filter(Boolean);
@@ -405,13 +459,16 @@ export function createPlanExecuteToolDefinition(
 				completed,
 				total,
 				replans,
+				phases,
+				parallelBatches,
 				verified,
 				unverified,
-				steps: steps.map((step, position) => ({
-					title: step.title,
-					status: position < completed ? "completed" : "failed",
-					note: "",
-				})),
+				steps: [
+					...completedTitles.map((title) => ({ title, status: "completed" as const, note: "" })),
+					...phase
+						.filter((_, index) => phaseStatus[index] !== "completed")
+						.map((step) => ({ title: step.title, status: "failed" as const, note: "" })),
+				],
 				usage,
 			};
 			return {
@@ -421,6 +478,10 @@ export function createPlanExecuteToolDefinition(
 					completed,
 					total,
 					replans,
+					phases,
+					parallelBatches,
+					verified,
+					unverified,
 					tokens: usage.totalTokens,
 					cost: usage.cost.total,
 				},
