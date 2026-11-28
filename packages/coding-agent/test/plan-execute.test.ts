@@ -1,8 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentTool, runSubagent } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readPlan } from "../src/core/plans/plan-store.ts";
 import {
 	classifyFailure,
 	computeReadyIndices,
@@ -101,6 +103,102 @@ describe("Plan-and-Execute 解析", () => {
 		expect(parseVerify("...\nVERIFY: PASS")).toBe("PASS");
 		expect(parseVerify("VERIFY: FAIL\n改完再看\nVERIFY: PASS")).toBe("PASS");
 		expect(parseVerify("完成了")).toBe("FAIL");
+	});
+});
+
+function fakeTool(name: string): AgentTool<any> {
+	return {
+		name,
+		label: name,
+		description: name,
+		parameters: { type: "object", properties: {} },
+		execute: async () => ({ content: [], details: {} }),
+	};
+}
+
+function subagentResult(summary: string) {
+	return {
+		summary,
+		messages: [],
+		toolCalls: 0,
+		turns: 1,
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		durationMs: 0,
+		stopReason: "stop",
+		aborted: false,
+		timedOut: false,
+	};
+}
+
+describe("Plan-and-Execute 控制流", () => {
+	it("失败后重规划并收敛；规划器拿到只读工具", async () => {
+		const plannerTools: string[][] = [];
+		let plannerCalls = 0;
+		let acceptCalls = 0;
+		const calls: Array<{ systemPrompt: string; toolNames: string[]; maxTurns: number | undefined }> = [];
+
+		const fakeRun: typeof runSubagent = async (_prompt, opts) => {
+			calls.push({
+				systemPrompt: opts.systemPrompt ?? "",
+				toolNames: (opts.tools ?? []).map((tool) => tool.name),
+				maxTurns: opts.maxTurns,
+			});
+			if ((opts.systemPrompt ?? "").includes("规划器")) {
+				plannerCalls++;
+				plannerTools.push((opts.tools ?? []).map((tool) => tool.name));
+				const steps =
+					plannerCalls === 1
+						? [{ title: "实现 A", detail: "", acceptance: "true", dependsOn: [] }]
+						: [{ title: "修正 A", detail: "", acceptance: "true", dependsOn: [] }];
+				return subagentResult(JSON.stringify({ steps }));
+			}
+			return subagentResult("完成\nVERIFY: PASS");
+		};
+
+		const tool = createPlanExecuteToolDefinition({
+			cwd: dir,
+			parentModel: () => model,
+			resolveModel: () => undefined,
+			streamFn: async () => {
+				throw new Error("不应调用模型");
+			},
+			buildTools: (names) => names.map(fakeTool),
+			getSessionId: () => "test-session",
+			internals: {
+				runSubagent: fakeRun,
+				runAcceptance: async () => {
+					acceptCalls++;
+					return acceptCalls === 1
+						? { ok: false, exitCode: 1, output: "AssertionError: expected 5 got 3", class: "assertion" }
+						: { ok: true, exitCode: 0, output: "ok", class: "none" };
+				},
+			},
+		});
+
+		const result = await tool.execute("t", { task: "做一件事" }, undefined, undefined, undefined as never);
+
+		expect(plannerCalls).toBe(2);
+		expect(acceptCalls).toBe(2);
+		expect(result.details?.replans).toBe(1);
+		expect(result.details?.phases).toBe(2);
+		expect(result.details?.completed).toBe(1);
+		expect(result.details?.verified).toBe(1);
+		expect(result.isError).toBeUndefined();
+		// 计划文件不应把已完成步骤重复写入。
+		expect(readPlan("test-session", dir).map((item) => item.content)).toEqual(["修正 A"]);
+		// 规划器只有只读工具、且有多轮余量；执行器有完整编码工具。
+		expect(plannerTools[0]).toEqual(["read", "grep", "find", "ls"]);
+		const plannerCall = calls.find((call) => call.systemPrompt.includes("规划器"));
+		expect(plannerCall?.maxTurns).toBe(4);
+		const executorCall = calls.find((call) => call.systemPrompt.includes("执行器"));
+		expect(executorCall?.toolNames).toEqual(["read", "write", "edit", "bash", "grep", "find", "ls"]);
 	});
 });
 

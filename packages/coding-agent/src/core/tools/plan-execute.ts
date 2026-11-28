@@ -39,7 +39,8 @@ export interface PlanStep {
 
 export type PhaseStatus = "pending" | "running" | "completed" | "failed";
 
-const PLANNER_SYSTEM = `你是任务规划器。把用户任务拆成 3–8 个可独立执行、可验证的步骤。
+const PLANNER_SYSTEM = `你是任务规划器。你可以先用 read/grep/find/ls 快速查看仓库结构与相关文件，再制定计划。
+把用户任务拆成 3–8 个可独立执行、可验证的步骤。
 每一步：目标是单一动作；验收必须是能运行的命令（例如 node test.js、npm test），不要写"检查一下"这类不可执行的验收。
 dependsOn 是依赖的步骤下标（从 0 开始，只能引用更早的步骤）：
 - 真正有顺序依赖时才写，例如"跑测试"依赖"实现功能"
@@ -100,6 +101,19 @@ export interface PlanExecuteOptions {
 	verifyTimeoutMs?: number;
 	/** 独立步骤的并行上限，默认 3，硬上限 5。 */
 	maxConcurrentSteps?: number;
+	/** 规划器可用的只读工具，默认 read/grep/find/ls。 */
+	plannerTools?: string[];
+	/** 规划器最多轮到几次（留出查看仓库的余量），默认 4。 */
+	plannerMaxTurns?: number;
+	/** 仅测试注入；生产路径使用 runSubagent 与真实 bash 验收。 */
+	internals?: {
+		runSubagent?: typeof runSubagent;
+		runAcceptance?: (
+			command: string,
+			index: number,
+			signal?: AbortSignal,
+		) => Promise<{ ok: boolean; exitCode: number; output: string; class: FailureClass }>;
+	};
 }
 
 const planExecuteSchema = Type.Object({
@@ -207,6 +221,9 @@ export function createPlanExecuteToolDefinition(
 	const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
 	const maxConcurrent = Math.min(options.maxConcurrentSteps ?? DEFAULT_MAX_CONCURRENT_STEPS, MAX_CONCURRENT_LIMIT);
 	const executorTools = options.buildTools(["read", "write", "edit", "bash", "grep", "find", "ls"]);
+	const plannerTools = options.buildTools(options.plannerTools ?? ["read", "grep", "find", "ls"]);
+	const plannerMaxTurns = options.plannerMaxTurns ?? 4;
+	const runAgent = options.internals?.runSubagent ?? runSubagent;
 	const bashTool = executorTools.find((tool) => tool.name === "bash");
 	const verifyTimeoutMs = options.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
 	const verifierMessage: AssistantMessage = {
@@ -221,7 +238,7 @@ export function createPlanExecuteToolDefinition(
 	};
 
 	/** 用同一套 bash 工具运行验收命令：参数校验、beforeToolCall 审批都会生效。 */
-	const runAcceptance = async (
+	const runAcceptanceImpl = async (
 		command: string,
 		index: number,
 		signal?: AbortSignal,
@@ -250,17 +267,18 @@ export function createPlanExecuteToolDefinition(
 		const output = structured?.output ?? contentText(outcome.result.content);
 		return { ok: !outcome.isError, exitCode, output, class: classifyFailure(exitCode, output, outcome.isError) };
 	};
+	const checkAcceptance = options.internals?.runAcceptance ?? runAcceptanceImpl;
 
 	const callPlanner = async (
 		model: Model<any>,
 		prompt: string,
 	): Promise<{ steps: PlanStep[]; usage: Usage } | undefined> => {
-		const result = await runSubagent(prompt, {
+		const result = await runAgent(prompt, {
 			model,
 			streamFn: options.streamFn,
 			systemPrompt: PLANNER_SYSTEM,
-			tools: [],
-			maxTurns: 1,
+			tools: plannerTools,
+			maxTurns: plannerMaxTurns,
 			timeoutMs: PLANNER_TIMEOUT_MS,
 		});
 		const steps = parsePlanResponse(result.summary);
@@ -335,7 +353,7 @@ export function createPlanExecuteToolDefinition(
 					.filter(Boolean)
 					.join("\n\n");
 
-				const executed = await runSubagent(brief, {
+				const executed = await runAgent(brief, {
 					model,
 					streamFn: options.streamFn,
 					systemPrompt: EXECUTOR_SYSTEM,
@@ -349,7 +367,7 @@ export function createPlanExecuteToolDefinition(
 				addUsage(usage, executed.usage);
 
 				if (step.acceptance) {
-					const check = await runAcceptance(step.acceptance, index, signal);
+					const check = await checkAcceptance(step.acceptance, index, signal);
 					return {
 						ok: check.ok,
 						verified: check.ok,
@@ -382,7 +400,13 @@ export function createPlanExecuteToolDefinition(
 					}
 					const ready = computeReadyIndices(phase, phaseStatus);
 					if (ready.length === 0) {
-						if (phaseStatus.every((status) => status === "completed")) break;
+						if (phaseStatus.every((status) => status === "completed")) {
+							// 已完成的标题已在 completedTitles 里，清空 phase 避免重复写入计划文件。
+							phase = [];
+							phaseStatus = [];
+							persist();
+							break;
+						}
 						failedIndex = phase.findIndex((_, index) => phaseStatus[index] !== "completed");
 						failureEvidence = "步骤依赖无法满足：存在环，或依赖的步骤失败";
 						break;
