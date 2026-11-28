@@ -49,8 +49,11 @@ todo.md
 .pi/sessions/
 .pi/subagents/
 .pi/usage/
+.pi/plans/
+.pi/proactive.json
 .pi/gateway/
 eval/results/
+.playwright-mcp/
 .pi/ocr/
 .pi/logs/
 .pi/mcp-servers/node_modules/
