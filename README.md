@@ -21,6 +21,7 @@
 - **主动任务**：agent 自己把"每天早八点提醒我"写成定时任务（`schedule_push`），网关按 cron 触发并推送
 - **分层可扩展**：编排层 / 应用层 / 适配层分离，新能力以扩展、skill、MCP 接入，不进核心默认工具集。见 [docs/layers.md](docs/layers.md)
 - **子代理**：`delegate` 把有界子任务交给独立上下文，只回传结构化结论；profile 声明工具/模型/预算，并发与深度有硬上限。见 [docs/subagents.md](docs/subagents.md)
+- **看图**：`describe_image` 用独立视觉模型识别本地图片，主模型不支持图片输入时（终端/网页/print）也能用；`read` 遇到非视觉模型会直接提示改用该工具
 - **长任务规划**：`plan` 工具把多步计划持久化到 `.pi/plans/`，系统提示与压缩摘要都会重新注入，压缩后计划不丢
 - **Plan-and-Execute**：`plan_execute` 独立规划 → 逐步隔离执行 → 验收标记 → 失败重规划；代价是 token 约为单 agent 的 4 倍
 - **成本与可靠性**：每日 token/成本预算硬闸门、飞书长任务进度与 `/stop` 取消、系统提示的指令层级防注入

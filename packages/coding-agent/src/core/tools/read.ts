@@ -290,6 +290,14 @@ export function createReadToolDefinition(
 										{ type: "image", data: processed.data, mimeType: processed.mimeType },
 									];
 									if (ctx?.model && !ctx.model.input.includes("image")) {
+										// 非视觉模型看不到 image block；直接给出可执行的下一条指令。
+										content = [
+											{
+												type: "text",
+												text: `${textNote}
+当前模型（${ctx.model.id}）不支持图片输入。请调用 describe_image 工具分析这张图片，path=${JSON.stringify(absolutePath)}。`,
+											},
+										];
 										details = { imageUnsupportedByModel: ctx.model.id };
 									}
 								}
