@@ -12,6 +12,7 @@ import { DefaultResourceLoader } from "../core/resource-loader.ts";
 import { createAgentSession } from "../core/sdk.ts";
 import { getDefaultSessionDir, SessionManager } from "../core/session-manager.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
+import { builtInExtensions } from "../extensions/index.ts";
 import type { Args } from "./args.ts";
 import { resolveModelSpec } from "./model-spec.ts";
 
@@ -35,7 +36,12 @@ export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<num
 	}
 
 	const settingsManager = SettingsManager.create(cwd, getAgentDir(), { projectTrusted: true });
-	const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir(), settingsManager });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd,
+		agentDir: getAgentDir(),
+		settingsManager,
+		extensionFactories: builtInExtensions,
+	});
 	await resourceLoader.reload();
 	const sessionManager = SessionManager.create(cwd, getDefaultSessionDir(cwd));
 

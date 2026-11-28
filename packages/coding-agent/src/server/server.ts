@@ -25,6 +25,7 @@ import { DefaultResourceLoader } from "../core/resource-loader.ts";
 import { createAgentSession } from "../core/sdk.ts";
 import { getDefaultSessionDir, SessionManager } from "../core/session-manager.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
+import { builtInExtensions } from "../extensions/index.ts";
 import { CHAT_UI_HTML } from "./ui.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -98,7 +99,13 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 async function defaultCreateSession(options: ServerOptions, id: string): Promise<AgentSession> {
 	const cwd = options.cwd;
 	const settingsManager = SettingsManager.create(cwd, getAgentDir(), { projectTrusted: true });
-	const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir(), settingsManager });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd,
+		agentDir: getAgentDir(),
+		settingsManager,
+		// 内置扩展（MCP / tool_search / codemode）默认不会自动加载，必须显式传入。
+		extensionFactories: builtInExtensions,
+	});
 	await resourceLoader.reload();
 	const sessionManager = SessionManager.create(cwd, getDefaultSessionDir(cwd));
 	const { session } = await createAgentSession({
