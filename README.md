@@ -146,6 +146,25 @@ Docker（对外监听必须设置 token）：
 PI_SERVER_TOKEN=change-me PI_MODEL=deepseek/deepseek-flash docker compose up --build
 ```
 
+## 可选能力：网页搜索与 MCP
+
+`.pi/settings.json` 是本机个人配置（已 gitignore），新克隆的仓库不会自动带上网页工具。需要时执行：
+
+```bash
+# 网页搜索 / 网页读取（pi-web-access：web_search / fetch_content / get_search_content）
+printf '{\n  "packages": ["npm:pi-web-access"]\n}\n' > .pi/settings.json
+npm --prefix .pi/extensions install
+
+# 飞书 MCP（云文档/多维表格/日历/任务/消息）
+npm --prefix .pi/mcp-servers install
+# 并在 .env 配置 FEISHU_APP_ID / FEISHU_APP_SECRET
+
+# 查看 MCP 状态与错误
+npm run dev -- mcp list
+```
+
+MCP 的 `exposure`：`direct` 直接声明给模型；`deferred` 需要模型先用 `tool_search` 检索再调用；`hidden` 只给程序或其它工具用。
+
 ## HTTP API
 
 | 方法 | 路径 | 说明 |
