@@ -16,7 +16,8 @@ describe("loadFeishuGatewayConfig", () => {
 		vi.stubEnv("FEISHU_APP_ID", "app");
 		vi.stubEnv("FEISHU_APP_SECRET", "secret");
 		const config = loadFeishuGatewayConfig();
-		expect(config.confirmTools).toEqual(new Set(["bash", "powershell"]));
+		// send_file 默认也在确认门内，防止本机文件被注入外发。
+		expect(config.confirmTools).toEqual(new Set(["bash", "powershell", "send_file"]));
 		expect(config.approvalTimeoutMs).toBe(120_000);
 		expect(config.imageMode).toBe("auto");
 		expect(config.visionApiUrl).toContain("siliconflow");

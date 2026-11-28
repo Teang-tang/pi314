@@ -9,6 +9,7 @@ import type { AgentMessage, BeforeToolCallContext, BeforeToolCallResult } from "
 import { contentText, type ImageContent } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
+import type { ToolDefinition } from "../../core/extensions/types.ts";
 import { reflectOnSession } from "../../core/memory/reflection.ts";
 import type { ModelRuntime } from "../../core/model-runtime.ts";
 import { DefaultResourceLoader } from "../../core/resource-loader.ts";
@@ -21,6 +22,7 @@ import type { ApprovalRegistry } from "./approval.ts";
 import type { FeishuGatewayConfig, ImageMode } from "./config.ts";
 import { isDangerousShellCommand } from "./danger.ts";
 import { localOcr, terminateOcr } from "./ocr.ts";
+import { createSendFileToolDefinition, type SendFileHandler } from "./send-file-tool.ts";
 import { describeImage, type VisionTask } from "./vision.ts";
 
 /** Tools exposed to chats; destructive ones still pass through the approval gate. */
@@ -43,6 +45,7 @@ const GATEWAY_TOOLS = [
 	"schedule_push",
 	"list_pushes",
 	"cancel_push",
+	"send_file",
 	// Allow MCP tools through the allowlist; only `direct` ones are activated below.
 	"mcp__*",
 ];
@@ -118,6 +121,7 @@ export class FeishuAgentBridge {
 	private readonly config: FeishuGatewayConfig;
 	private readonly approvals: ApprovalRegistry;
 	private readonly sendText: SendText;
+	private readonly sendFile: SendFileHandler;
 	private readonly modelRuntime: ModelRuntime;
 	private readonly sessions = new Map<string, AgentSession>();
 	private readonly chains = new Map<string, Promise<void>>();
@@ -132,11 +136,13 @@ export class FeishuAgentBridge {
 		approvals: ApprovalRegistry,
 		modelRuntime: ModelRuntime,
 		sendText: SendText,
+		sendFile: SendFileHandler,
 	) {
 		this.config = config;
 		this.approvals = approvals;
 		this.modelRuntime = modelRuntime;
 		this.sendText = sendText;
+		this.sendFile = sendFile;
 		this.index = readIndex(config.cwd);
 	}
 
@@ -375,6 +381,13 @@ export class FeishuAgentBridge {
 			sessionManager,
 			tools: GATEWAY_TOOLS,
 			appendSystemPrompt: FEISHU_SYSTEM_ADDENDUM,
+			customTools: [
+				createSendFileToolDefinition({
+					cwd: this.config.cwd,
+					chatId,
+					sendFile: this.sendFile,
+				}) as ToolDefinition,
+			],
 		});
 		// createAgentSession() does not emit session_start; without it MCP servers never
 		// connect and extension handlers never run.

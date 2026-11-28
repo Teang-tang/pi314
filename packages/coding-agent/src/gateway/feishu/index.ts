@@ -4,7 +4,7 @@
  * agent work runs in the background queue so Feishu's 3-second ack window is met.
  */
 
-import { readFileSync } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import * as Lark from "@larksuiteoapi/node-sdk";
@@ -21,6 +21,7 @@ import type { FeishuGatewayConfig } from "./config.ts";
 import { acquireGatewayLock } from "./lock.ts";
 import { extractImageKey, extractTextContent, normalizeForCompare, splitChatText } from "./messages.ts";
 import { SeenMessageIds } from "./seen.ts";
+import type { SendFileHandler } from "./send-file-tool.ts";
 
 /** The event body the SDK hands the handler for `im.message.receive_v1`. */
 type FeishuMessageEvent = Parameters<NonNullable<Lark.EventHandles["im.message.receive_v1"]>>[0];
@@ -121,7 +122,29 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 
 	const modelRuntime = await ModelRuntime.create({});
 	const approvals = new ApprovalRegistry(config.approvalTimeoutMs);
-	const bridge = new FeishuAgentBridge(config, approvals, modelRuntime, sendText);
+	const sendFile: SendFileHandler = async (chatId, attachment) => {
+		const stream = createReadStream(attachment.path);
+		let fileKey: string | undefined;
+		if (attachment.kind === "image") {
+			const uploaded = await client.im.image.create({ data: { image_type: "message", image: stream } });
+			fileKey = uploaded?.image_key ?? undefined;
+		} else {
+			const uploaded = await client.im.file.create({
+				data: { file_type: attachment.fileType, file_name: attachment.name, file: stream },
+			});
+			fileKey = uploaded?.file_key ?? undefined;
+		}
+		if (!fileKey) throw new Error("飞书上传失败：未返回 file_key");
+		const content = attachment.kind === "image" ? { image_key: fileKey } : { file_key: fileKey };
+		const response = await client.im.message.create({
+			params: { receive_id_type: "chat_id" },
+			data: { receive_id: chatId, msg_type: attachment.kind, content: JSON.stringify(content) },
+		});
+		if (response.code !== 0) throw new Error(`发送文件失败 code=${response.code} msg=${response.msg}`);
+		console.log(`[${new Date().toISOString()}] file chat=${chatId} name=${attachment.name} size=${attachment.size}`);
+	};
+
+	const bridge = new FeishuAgentBridge(config, approvals, modelRuntime, sendText, sendFile);
 
 	// 主动任务：agent 通过 schedule_push 写进 .pi/proactive.json，这里按 cron/一次性时间触发。
 	const latestChatId = (): string | undefined => {

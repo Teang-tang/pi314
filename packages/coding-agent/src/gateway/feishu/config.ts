@@ -51,7 +51,8 @@ export function loadFeishuGatewayConfig(cwd = process.cwd()): FeishuGatewayConfi
 	const allowedOpenIds = splitList(process.env.FEISHU_ALLOWED_OPEN_IDS);
 
 	// Shell tools are gated only for destructive commands; write/edit are not gated by default.
-	const confirmTools = splitList(process.env.FEISHU_CONFIRM_TOOLS ?? "bash,powershell");
+	// send_file 默认也要确认：防止被注入后把本机文件（如密钥）外发到会话。
+	const confirmTools = splitList(process.env.FEISHU_CONFIRM_TOOLS ?? "bash,powershell,send_file");
 	const rawTimeout = Number(process.env.FEISHU_APPROVAL_TIMEOUT_MS ?? 120_000);
 	const approvalTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 120_000;
 
