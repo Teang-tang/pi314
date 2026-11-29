@@ -41,7 +41,7 @@ describe("ProactiveScheduler", () => {
 			},
 		});
 
-		const now = new Date("2026-11-30T08:00:10+08:00");
+		const now = new Date(2026, 10, 30, 8, 0, 10);
 		await scheduler.tick(now);
 		await scheduler.tick(now);
 		expect(fired).toEqual(["job-1@chat-1"]);
@@ -58,8 +58,8 @@ describe("ProactiveScheduler", () => {
 			},
 		});
 
-		await scheduler.tick(new Date("2026-11-30T08:00:05+08:00"));
-		await scheduler.tick(new Date("2026-12-01T08:00:05+08:00"));
+		await scheduler.tick(new Date(2026, 10, 30, 8, 0, 5));
+		await scheduler.tick(new Date(2026, 11, 1, 8, 0, 5));
 		expect(fired).toHaveLength(2);
 	});
 
@@ -73,7 +73,7 @@ describe("ProactiveScheduler", () => {
 				fired.push("x");
 			},
 		});
-		await scheduler.tick(new Date("2026-11-30T08:00:05+08:00"));
+		await scheduler.tick(new Date(2026, 10, 30, 8, 0, 5));
 		expect(fired).toHaveLength(0);
 
 		const noChat = new ProactiveScheduler({
@@ -104,26 +104,27 @@ describe("ProactiveScheduler", () => {
 			},
 		});
 
-		await scheduler.tick(new Date("2026-11-30T08:00:05+08:00"));
+		await scheduler.tick(new Date(2026, 10, 30, 8, 0, 5));
 		expect(errors).toEqual(["boom"]);
 		expect(fired).toEqual(["good"]);
 	});
 
 	it("一次性任务到点触发，之后不再重复", async () => {
 		const fired: string[] = [];
+		const at = new Date(2026, 10, 30, 15, 0, 0);
 		const scheduler = new ProactiveScheduler({
 			cwd: dir,
-			loadJobs: () => [job({ schedule: { kind: "once", at: "2026-11-30T15:00:00+08:00" } })],
+			loadJobs: () => [job({ schedule: { kind: "once", at: at.toISOString() } })],
 			defaultChatId: () => "chat-1",
 			run: async () => {
 				fired.push("x");
 			},
 		});
 
-		await scheduler.tick(new Date("2026-11-30T14:59:00+08:00"));
+		await scheduler.tick(new Date(2026, 10, 30, 14, 59, 0));
 		expect(fired).toHaveLength(0);
-		await scheduler.tick(new Date("2026-11-30T15:00:30+08:00"));
-		await scheduler.tick(new Date("2026-11-30T15:01:00+08:00"));
+		await scheduler.tick(new Date(2026, 10, 30, 15, 0, 30));
+		await scheduler.tick(new Date(2026, 10, 30, 15, 1, 0));
 		expect(fired).toHaveLength(1);
 	});
 });
