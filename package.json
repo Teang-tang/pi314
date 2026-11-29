@@ -8,6 +8,7 @@
   "scripts": {
     "clean": "npm run clean --workspaces --if-present",
     "dev": "node scripts/dev.mjs",
+    "demo": "node --import ./packages/coding-agent/src/experimental/source-resolver.ts scripts/demo-agent-loop.ts",
     "dev:feishu": "node scripts/feishu-gateway.mjs",
     "check:vision": "node scripts/check-vision.mjs",
     "service:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/feishu-service.ps1 -Action install",
@@ -21,6 +22,7 @@
     "build:native:linux": "npm --prefix packages/tui run build:native:linux",
     "build:native:win32": "npm --prefix packages/tui run build:native:win32",
     "check": "node scripts/biome-check.mjs --write && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && tsc --noEmit",
+    "check:ci": "node scripts/biome-check.mjs && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && npm run check:browser-smoke && npm --prefix packages/ai run check:model-data && tsc --noEmit",
     "check:browser-smoke": "node scripts/check-browser-smoke.mjs",
     "check:pinned-deps": "node scripts/check-pinned-deps.mjs",
     "check:runtime-deps": "node scripts/check-runtime-deps.mjs",

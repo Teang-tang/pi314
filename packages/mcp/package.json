@@ -38,5 +38,10 @@
   "devDependencies": {
     "@types/cross-spawn": "6.0.6",
     "vitest": "4.1.12"
-  }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "THIRD_PARTY_NOTICES"
+  ]
 }

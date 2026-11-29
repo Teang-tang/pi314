@@ -1,38 +1,229 @@
 # pi314
 
-个人 agent 运行时：一个可编程的**编码代理（coding agent）** + **飞书个人助手**。从零实现了 agent loop、工具调用、上下文压缩、三层记忆、MCP 客户端与终端 UI，不依赖 LangChain / LangGraph。
+个人 agent 运行时：**编码代理** + **飞书个人助手**。8 包 monorepo，在上游 pi 的基础上重构 agent loop、工具调用、上下文压缩、三层记忆、MCP 客户端与 TUI，不依赖 LangChain / LangGraph。
 
-> **出处声明**：本项目基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT License）深度重构与二次开发。重构重点为：规范化的 git 提交历史（按依赖顺序逐模块提交）、核心模块单元测试、Agent 评测 harness、架构文档，以及飞书网关的梳理与工程化。
+**核心问题**：LLM 是无状态单次问答；真实任务需要多步执行、失败自纠、跨会话记忆与可控成本。差距在 Harness，不在模型。
 
----
+**一分钟版**
 
-## 定位
+- 做了什么：在上游 15 万行代码上改 38 个文件、新增 48 个源码文件，重点补运行时护栏、记忆、飞书网关、评测与 CI
+- 最难的三个点：压缩切点不切断 tool 配对、工具声明与运行时的 diff、多模态网关的降级链
+- 怎么验证：`npm run demo`（无 key）、`npm test`、`eval/results/baseline/` 的脱敏结果
 
-它回答一个问题：**一个 agent 为什么能自主完成多步任务，而不是单次问答？**
+> 基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT）深度重构。基线、增删清单见 [docs/upstream.md](docs/upstream.md)。
 
-答案是 Harness——模型决定"能不能"，Harness 决定"是否可用、可控、可审计"。本项目实现的是一个完整的 Harness：
+## 导读
 
-- **Agent Loop**：规划 → 工具调用 → 观察 → 修正的循环，含 steering/follow-up 队列与循环守卫
-- **工具调用**：schema 声明 → 参数校验 → 执行 → 结果/错误回填的完整生命周期
-- **上下文管理**：token 预算、cut-point 检测、split-turn 摘要、文件操作追踪
-- **记忆**：核心记忆（常驻）＋长期记忆（向量检索）＋情景记忆（会话归档）三层结构
-- **工具生态**：从零实现的 MCP 客户端 + 内置工具集 + Skills 系统
-- **网关**：飞书长连接网关，把 agent 变成"在 IM 里可用的个人助手"；支持把本机文件/图片发回会话（`send_file`）、语音输入与语音回复（ASR/TTS）
-- **主动任务**：agent 自己把"每天早八点提醒我"写成定时任务（`schedule_push`），网关按 cron 触发并推送
-- **分层可扩展**：编排层 / 应用层 / 适配层分离，新能力以扩展、skill、MCP 接入，不进核心默认工具集。见 [docs/layers.md](docs/layers.md)
-- **子代理**：`delegate` 把有界子任务交给独立上下文，只回传结构化结论；profile 声明工具/模型/预算，并发与深度有硬上限。见 [docs/subagents.md](docs/subagents.md)
-- **看图**：`describe_image` 用独立视觉模型识别本地图片，主模型不支持图片输入时（终端/网页/print）也能用；`read` 遇到非视觉模型会直接提示改用该工具
-- **长任务规划**：`plan` 工具把多步计划持久化到 `.pi/plans/`，系统提示与压缩摘要都会重新注入，压缩后计划不丢
-- **Plan-and-Execute**：`plan_execute` 独立规划 → 逐步隔离执行 → 验收标记 → 失败重规划；代价是 token 约为单 agent 的 4 倍
-- **成本与可靠性**：每日 token/成本预算硬闸门、飞书长任务进度与 `/stop` 取消、系统提示的指令层级防注入
+| 目标 | 阅读路径 | 时间 |
+|---|---|---|
+| 直接用 | [用户视角](#一用户视角) → [快速开始](#快速开始) | 3 分钟 |
+| 评估工程能力 | [工程师视角](#二工程师视角) → [源码研读](#三源码研读与改造) → [技术选型](#四技术选型) | 10 分钟 |
+| 只看实现 | [核心代码地图](#核心代码地图) → [关键实现](#关键实现) → [附录](#附录源码研读笔记) | 5 分钟 |
+
+[架构](#架构总览) · [可选能力](#可选能力) · [HTTP API](#http-api) · [评测](#评测结果) · [工程规范](#工程规范) · [能证明与不能证明](#能证明与不能证明)
+
+## 一、用户视角
+
+**终端**：`npm run dev`。
+
+```text
+你：这个测试为什么挂？
+它：跑测试 → 读日志 → 打开源码 → 定位边界 → 改 → 再跑 → 通过
+```
+
+读代码、改文件、跑命令、失败自纠；长任务先落 `plan`，上下文快满自动压缩。
+
+**飞书**：`npm run dev:feishu`。
+
+```text
+你：每天早八点提醒我今天的日程
+它：已创建定时任务（cron: 0 8 * * *）
+```
+
+- 日程、待办、笔记、提醒、信息查询
+- 发语音 → 转写；回复可按原样用语音回（`mirror`）
+- 发图片 → 主模型能看就看，否则视觉模型描述，再不行本地 OCR
+- `send_file` 发本机文件；需确认，图片 ≤10MB、其它 ≤30MB
+- 危险命令和发文件需 IM 回复"确认"；长任务推进度；`/stop` 取消
+
+**浏览器**：`npm run serve` 打开 `http://127.0.0.1:8787`，流式输出、工具 chip、用量。
+
+| 你关心 | 做法 |
+|---|---|
+| 乱花钱 | 每日 token / 成本硬闸门 |
+| 乱执行 | `beforeToolCall` + 项目信任 + 飞书确认 |
+| 数据在哪 | 本地 `.pi/`，已 gitignore |
+| 能否追查 | 事件流 JSONL 可回放 |
+| 换模型 | Anthropic / OpenAI / Google / Bedrock / Azure / DeepSeek 等 |
+
+**产品判断**
+
+| 场景 | 选择 | 为什么 |
+|---|---|---|
+| 飞书长回复 | 拆成 ≤500 字多条，代码块不切 | IM 里长文难读；代码切开就无法复制 |
+| 语音回复 | 长文只念摘要 | 听 180 字以上很累；全文仍以文字发出 |
+| 危险操作 | 超时 / 新请求默认拒绝 | 失败方向要关闭，而不是放行 |
+| bash 审批 | 只问危险模式 | 每条都问会产生确认疲劳，最后用户无脑确认 |
+| 进度推送 | 2.5s 后才回、3s 节流 | 太快刷屏，太慢以为卡死 |
+| 图片 | 四档降级 | 不同模型能力不同，不能要求用户换模型 |
+| 数据 | 本地 `.pi/` | 个人助手默认不该上传会话 |
+
+```bash
+npm install
+npm run demo     # 无 API key
+npm run dev      # 需要模型密钥，见 .env.example
+```
+
+## 二、工程师视角
+
+看五件事：循环怎么停、上下文怎么省、历史怎么查、记忆怎么留、外部世界怎么接。
+
+### 1. Agent Loop
+
+`agent-loop.ts`：双层循环（外层 follow-up，内层 steering）+ 三个 hook（`prepareRequest` / `finishTurn` / `prepareNextTurn`）。四个护栏：
+
+- 截断 fail-fast：`stopReason === "length"` 时整批工具调用按错误回灌
+- `maxTurns` 硬上限
+- 工具状态 diff：运行时工具集与 transcript 声明集做差量
+- `replay: "never" | "safe"` 区分可安全重放
+
+默认 ReAct；需要确定性时用 `plan_execute`。
+
+### 2. 上下文管理
+
+`core/compaction/`：token 优先用真实 usage，缺省 chars/4（图像按 ~4800 chars）。
+
+- cut-point：从最新往回累积，`toolResult` 永不作为切点
+- split-turn：切在 turn 中间时，前半段单独生成 turn-prefix 摘要再合并
+- 迭代摘要：保留旧 summary，增量更新 Progress / Next Steps
+- 文件操作追踪；length 截断的摘要不落盘；摘要若调工具直接抛错
+- 计划不丢：压缩摘要带上 `plan`，压缩后重新注入
+
+取舍：摘要天然有损，用计划持久化、记忆召回、子代理隔离对冲。
+
+### 3. 历史管理
+
+所有动作都是 `AgentEvent`，会话是 JSONL 事件日志；`SessionProjection` 派生上下文，支持压缩、上下文编辑、分支摘要。
+
+- 单写者锁：`${file}.writer`（PID），崩溃后按 PID 存活接管
+- 保留：最近 N 个 + 超过 M 天（`PI_SESSION_KEEP` / `PI_SESSION_MAX_AGE_DAYS`）
+- 回放：`npm run eval -- --replay <session.jsonl>` 校验结构不变量
+
+取舍：全量落盘换可审计，体积靠 retention；JSONL 牺牲查询效率换追加写。
+
+### 4. 记忆管理
+
+| 层 | 存储 | 注入 |
+|---|---|---|
+| 核心 | `.pi/memory/core.md` | 每次请求 |
+| 长期 | `.pi/memory/long-term.jsonl` | 按需召回 |
+| 情景 | 会话 JSONL | 归档 |
+
+- 条数 < 50 用关键词；超过切 embedding 余弦 Top-K；接口失败退回关键词
+- 向量旁路 `.bin` + 索引，`remember()` 只重写纯文本
+- `remember` / `recall` / `set_core_memory` 是工具；会话结束 `reflection` 用 LLM 抽取事实 / 偏好 / 教训
+
+取舍：核心记忆必须小；大段事实走长期记忆。
+
+### 5. 网关
+
+`gateway/feishu/`：长连接；事件 → bridge → `Agent.prompt()` → 工具 → 回复。
+
+- 审批：只有 `FEISHU_CONFIRM_TOOLS` 中的工具会问；bash / powershell 只在命中危险模式时问，send_file 等非 shell 工具每次问
+- 图片：`native` / `auto` / `vlm` / `ocr`；`auto` 看模型是否声明 `input: image`；vlm 失败降级 tesseract
+- 语音：opus → ASR（SenseVoice）；拒绝 opus 且有 ffmpeg 时转 mp3；回复 `off` / `mirror` / `always`，TTS opus 48k；长回复念摘要（>180 字），失败截断但全文仍发
+- 文件：`send_file` 绑定当前 `chatId`，默认确认；路径绝对 / 相对 / `~`；空文件拒绝；图片 10MB、文件 30MB
+- 消息分片 ≤500 字，代码块不切；会话锁与去重
+- 主动任务：`schedule_push` 写 `.pi/proactive.json`，调度器每 30s 检查；固定提醒走零 LLM 的 workflow
+- 进度与取消：>2.5s 回"处理中"，3s 节流；`/stop` 调 `session.abort()`
+
+取舍：审批是启发式，不是沙箱；真正隔离只有 codemode 的 QuickJS/WASM。
+
+### 6. 工具生态
+
+- 生命周期：`prepareArguments` → schema 校验 → `beforeToolCall` → execute（可流式）→ `afterToolCall` → 回填
+- MCP 从零实现：JSON-RPC、stdio / pipe / streamable-http / in-memory、超时 / 取消 / 分页 / OAuth；`exposure` 分 `direct` / `deferred` / `hidden`
+- Skills 按需加载；子代理 `delegate` 独立上下文，只回传结论（并发 3、超时 120s、深度 1）
+- `plan` 持久化；`plan_execute`：拆步（验收命令 + `dependsOn`）→ DAG 并行 → 编排器独立验收 → 失败带分类证据重规划（上限 2 次），token 约 4 倍
+
+### 7. 可靠性与成本
+
+原子写（temp + fsync + rename）+ 跨进程锁；用量账本 `.pi/usage/YYYY-MM-DD.json`；每日预算硬闸门；会话默认保留 200 个 / 30 天。
+
+### 8. 安全边界
+
+| 问题 | 答案 |
+|---|---|
+| 命令在谁的权限下执行？ | 当前用户，本地直接执行（`spawn`） |
+| 是否需要审批？ | `beforeToolCall` + 项目信任 + 飞书危险工具审批 |
+| 有无 OS 级隔离？ | bash 无沙箱；模型生成的 JS 走 QuickJS/WASM |
+
+> **项目信任是信任标记，不是沙箱**。细节见 [SECURITY.md](SECURITY.md)。
+
+飞书里执行危险命令、发文件等不可逆操作前，会按确认名单要求确认；超时或新请求默认拒绝。
+
+### 9. 评测
+
+- L1 单元不变量：loop / compaction / memory / mcp / schema
+- L2 轨迹回放：会话 JSONL 的事件序列不变量
+- L3 端到端：`smoke` / `agentic` / `deep`；`deep` 用**隐藏测试**，防止照着可见用例硬编码
+
+指标同时报告 pass@1 / pass^k、轮数、工具、token、成本、耗时。详见 [eval/README.md](eval/README.md)。
+
+## 三、源码研读与改造
+
+按依赖顺序读完上游 8 个包，重点拆五条主线：
+
+1. **消息边界**：`AgentMessage`（运行时）与 provider `Message`（网络）只在 `convertToLlm` 转换；会话可带 `bashExecution`、`compactionSummary`
+2. **事件流**：`AgentEvent` 是唯一事实来源，projection 派生上下文
+3. **压缩不变量**：`toolResult` 不切；split-turn；摘要可合并
+4. **工具声明 diff**：运行时工具集与 transcript 声明做差量，工具集可动态变化且回放自洽
+5. **模型目录是生成物**：`catalog/generate.ts` → `.models.ts` + `data/*.json`；`build` 联网，`build:offline` 不联网
+
+三类改造：运行时能力（`maxTurns` / 子代理 / `plan` / P&E / 预算）；产品化（飞书 / 主动任务 / HTTP+SSE / Docker）；工程化（三层记忆 / 评测 / CI / 原子写 / 文档）。
+
+**证据**：对基线 `45a3cb6067` 的 602 个源文件做 blob SHA 比对：**515 一致、38 修改、48 新增**；38 个修改集中在六类；上游 660 个测试里补回 `packages/schema` 的 8 个（含官方套件）。
+
+## 四、技术选型
+
+原则：控制流必须可见；单用户本地优先；核心依赖越少越好；每个选择都写代价。标「上游」是 pi 原有选择，标「本次」是我新增的决定。
+
+### 为什么以 pi 为起点
+
+| 备选 | 为什么不选 | pi 的优势 |
+|---|---|---|
+| 从零实现 | provider 怪癖、模型目录、TUI、压缩要重写很久；信号变成"重造轮子" | 已是完整 harness：loop、compaction、session projection、catalog、MCP、TUI、codemode |
+| LangChain / LangGraph | 把要展示和修改的 loop/state 藏在抽象后面；依赖升级可能悄悄改行为 | 控制流可见、可直接改；MIT；TS monorepo；分层清晰 |
+| Python 系 agent（Aider / OpenHands / SWE-agent） | 栈不同、产品形态重、嵌飞书和复用 TUI 成本高 | 同语言、可复用组件、容易产品化 |
+| Claude Code SDK 等闭源 harness | 只能调用，改不了内部 | 全部源码可读、可改、可验证 |
+
+代价：继承 15 万行、要跟上游漂移、必须证明增量。对应 [docs/upstream.md](docs/upstream.md) 的 SHA 基线、补充测试与评测。
+
+### 具体决策
+
+| 决策 | 选择 | 备选 | 为什么 | 代价 | 来源 |
+|---|---|---|---|---|---|
+| Agent loop | 手写双层循环 | LangGraph / Agents SDK | 终止、steering、截断、工具生命周期必须可见可改 | 自己维护循环语义 | 上游 + 本次 |
+| 语言 | TypeScript / Node | Python | 8 包同语言；类型从 schema 贯穿到运行时 | 原生剪贴板 / 沙箱要适配 | 上游 |
+| 会话存储 | JSONL 事件 + projection | SQLite / Postgres | 追加写、可读、可回放；压缩/编辑/分支都是追加事件 | 查询靠扫描 | 上游 |
+| 记忆检索 | 关键词 → embedding + 旁路 bin | 向量数据库 | 规模小；无服务依赖；失败可降级 | 大规模检索不如专用库 | 本次 |
+| Schema | 零依赖、编译成闭包 | ajv / zod | 热路径；不用 eval；错误信息可控 | 自己维护 conformance | 上游 |
+| MCP | 从零实现 | 官方 SDK | 只需协议子集；传输/exposure 可定制 | 要跟协议演进 | 上游 |
+| JS 沙箱 | QuickJS/WASM | Docker / isolated-vm / `vm` | 能力隔离、启动快、无容器依赖 | 不是 OS 级隔离 | 上游 |
+| HTTP 服务 | `node:http` + SSE | Express / Hono / Fastify | 只有 7 个端点，无中间件需求 | 路由与校验自己写 | 本次 |
+| 飞书接入 | 长连接 | Webhook | 无需公网回调/TLS，NAT 后可用 | 单进程长连接 | 本次 |
+| TUI | 自研差分渲染 | Ink / blessed | 只重绘变化单元格；原生剪贴板 | 维护成本 | 上游 |
+| 默认控制流 | ReAct | plan-first | 简单任务不付规划成本 | 长任务靠 `plan` 锚点 | 上游 + 本次 |
+| 子代理 | 独立上下文 | 单上下文 | 只回传结论，不污染主上下文 | 摘要损失、额外 token | 本次 |
+| 状态写入 | 原子写 + 跨进程锁 | 数据库事务 | 无 DB；崩溃不写坏；多进程安全 | 自己处理 stale lock | 本次 |
+
+**主动放弃**：多租户 / SSO、Webhook 公网入口、向量数据库 / ORM、bash 容器沙箱（用审批 + 信任 + 审计替代，见 [SECURITY.md](SECURITY.md)）、npm 发布流程、前端框架。
 
 ---
 
 ## 架构总览
 
-> 下文表格中的 `@pi/*` 是 `@earendil-works/pi-*` 的简称。
-
-Monorepo，8 个 workspace 包，按依赖关系自底向上：
+> `@pi/*` 是 `@earendil-works/pi-*` 的简称。
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -47,98 +238,149 @@ Monorepo，8 个 workspace 包，按依赖关系自底向上：
 └─────────────────────────────────────────────────┘
 ```
 
-```mermaid
-flowchart TD
-  UI[Web 聊天页 / 飞书 / TUI] --> AD[HTTP+SSE · 飞书网关 · CLI]
-  AD --> S[AgentSession<br/>会话 · 压缩 · 记忆 · 预算]
-  S --> L[Agent Loop<br/>steering · 终止守卫 · 工具执行]
-  L --> M[pi-ai<br/>15+ providers · 流式 · OAuth]
-  L --> T[工具集 · MCP · 扩展 · 子代理]
-  S --> D[(.pi<br/>sessions · memory · usage · subagents)]
+设计见 [docs/architecture.md](docs/architecture.md)、[docs/layers.md](docs/layers.md)、[docs/subagents.md](docs/subagents.md)。
+
+## 核心代码地图
+
+只列"读代码时真正要记住的位置"。
+
+```text
+packages/agent/src        agent-loop（双层循环/守卫/工具 diff）、agent、subagent、proxy、types
+packages/ai/src           api/（provider 实现）、providers/（工厂 + 生成目录）、auth/、utils/、compat、catalog/
+packages/mcp/src          protocol/、transports/、oauth/、client
+packages/coding-agent/src core/（session/compaction/memory/tools/extensions）、gateway/feishu/、
+                          extensions/（proactive/vision/codemode/mcp/tool-search）、server/、modes/interactive/、eval/、cli/
+packages/schema/src       compiler/validator/checks、builders/types、coerce/resolver/explain、formats/、typebox-static
+packages/tui/src          layout/terminal/tui、components/、keys/keybindings/autocomplete、latex/oklab/terminal-image
+packages/codemode/src     runtime/、wasm/portable/cloudflare、identifier/source/declarations
+packages/telemetry/src    metrics/memory/render/noop
+scripts/  docs/  eval/  .pi/
 ```
 
-| 包 | 职责 | 关键实现 |
-|---|---|---|
-| `@pi/schema` | JSON Schema 校验 | 零依赖，builder/compiler/validator，vendor 了 TypeBox 格式 |
-| `@pi/telemetry` | 指标/内存/渲染 | 可观测性基座 |
-| `@pi/ai` | 多 provider 模型层 | Anthropic/OpenAI/Google/Bedrock/Azure 等，模型目录生成管线 |
-| `@pi/mcp` | MCP 客户端 | 从零实现，stdio/streamable-http/pipe 传输，OAuth |
-| `@pi/agent` | agent 运行时 | agent loop、工具执行、steering/follow-up 队列 |
-| `@pi/tui` | 终端 UI 框架 | 布局引擎、markdown/latex 渲染、三平台原生剪贴板 |
-| `@pi/codemode` | 模型代码沙箱 | QuickJS/WASM 执行模型写出的 JS |
-| `@pi/coding-agent` | CLI 主应用 | 工具集、会话、上下文压缩、记忆、Skills、飞书网关 |
+## 关键实现
 
----
+只挑五处能体现 agent 工程判断的代码。语音、文件、审批、cron 见网关章节。
 
-## 核心模块
+### 1. 循环守卫：能自主，但不能无限循环
 
-### Agent Loop（`packages/agent`）
+必须在**下一次请求模型之前**就停，而不是等结果回来再判断。
 
-双层循环：外层处理 follow-up（agent 该停时的新消息），内层处理工具调用与 steering（运行中打断）。
+`packages/agent/src/agent-loop.ts`：
 
-- 三个 hook 挂点：`prepareRequest` / `finishTurn` / `prepareNextTurn`
-- **截断保护**：模型输出命中 token 上限时，整批工具调用按错误回灌而非执行残缺参数
-- **工具状态 diff**：运行时可执行工具集与 transcript 声明集做差量，用 system message 通知模型
-- **幂等恢复**：`replay: "never" | "safe"` 标记，区分"可安全重放"与"效果未知"的工具
-- 并行/顺序执行、逐工具 `executionMode` 覆盖
+```ts
+// 内层：达到上限时停止请求模型
+if (config.maxTurns !== undefined && turnCount >= config.maxTurns) {
+	hasMoreToolCalls = false;
+	pendingMessages = [];
+	break;
+}
 
-### 上下文压缩（`packages/coding-agent/src/core/compaction`）
+// 外层：达到上限后结束 run，不再消费 follow-up
+if (config.maxTurns !== undefined && turnCount >= config.maxTurns) {
+	break;
+}
+```
 
-- token 估算优先用真实 usage，兜底 chars/4 启发式
-- **cut-point 检测**：绝不切断 tool result（必须跟随前置 tool call）
-- **split-turn**：切断落在 turn 中间时，生成独立 turn-prefix 摘要
-- 迭代摘要（合并 previous summary）与文件操作追踪（read/modified）
+### 2. 记忆检索：小规模不算向量，失败就降级
 
-### 三层记忆（`packages/coding-agent/src/core/memory`）
+关键词够用时不产生 embedding 成本；过阈值才切语义召回；接口失败退回关键词。
 
-- `core.md`：身份与固定偏好，每次注入
-- `long-term.jsonl`：跨会话事实/偏好/教训，追加写，损坏行自动跳过
-- 检索：关键词 → 条数超阈值自动切 embedding 语义召回，失败优雅降级
-- 事后 reflection 用 LLM 抽取可复用记忆，记忆本身以工具形式暴露给 agent（自我进化）
+`packages/coding-agent/src/core/memory/memory-store.ts`：
 
-### 飞书网关（`packages/coding-agent/src/gateway/feishu`）
+```ts
+export async function recall(keyword: string): Promise<RecallResult> {
+	const entries = readLongTerm();
+	if (entries.length < EMBED_THRESHOLD) return { entries: keywordRecall(entries, keyword), mode: "keyword" };
 
-长连接模式，把 agent 暴露为飞书机器人：危险工具需在 IM 里回复"确认"才执行、图片处理（native/vlm/ocr 三档降级）、审批超时、会话锁。
+	const queryEmbedding = await embed(keyword);
+	if (!queryEmbedding) return { entries: keywordRecall(entries, keyword), mode: "keyword" };
 
----
+	const vectors = await ensureEmbeddings(entries);
+	const query = new Float32Array(queryEmbedding);
+	const matches = entries
+		.map((entry) => {
+			const vector = vectors.get(entry.id);
+			return { entry, score: vector ? cosineSimilarity(query, vector) : 0 };
+		})
+		.sort((a, b) => b.score - a.score)
+		.slice(0, EMBED_TOP_K)
+		.map((item) => item.entry);
+	return { entries: matches, mode: "embedding" };
+}
+```
 
-## 安全边界（三问）
+### 3. 压缩切点：toolResult 永远不能切
 
-| 问题 | 答案 |
-|---|---|
-| 命令在谁的权限下执行？ | 当前用户，本地直接执行（`spawn`） |
-| 是否需要审批？ | `beforeToolCall` hook + 项目信任（project trust）+ 飞书危险工具审批 |
-| 有无 OS 级隔离？ | bash 无沙箱；模型生成的 JS 走 `@pi/codemode` 的 QuickJS/WASM 隔离 |
+切在 tool result 上，模型下一轮会看到没有对应 tool call 的结果。预算超出时回退到最近的合法切点。
 
-> 关键区分：**项目信任是信任标记，不是沙箱**。只有执行层隔离才是真边界。
+`packages/coding-agent/src/core/compaction/compaction.ts`：
+
+```ts
+function isCutPointMessage(message: AgentMessage): boolean {
+	switch (message.role) {
+		case "user":
+		case "assistant":
+		case "bashExecution":
+		case "custom":
+		case "branchSummary":
+		case "compactionSummary":
+			return true;
+		case "toolResult":
+			return false;
+	}
+	return false;
+}
+```
+
+### 4. Plan-and-Execute：重规划拿到的是证据
+
+编排器自己跑验收命令并分类失败；重规划器据此决定怎么改。
+
+`packages/coding-agent/src/core/tools/plan-execute.ts`：
+
+```ts
+export function classifyFailure(exitCode: number, output: string, isError: boolean): FailureClass {
+	if (!isError && exitCode === 0) return "none";
+	if (/blocked|已取消|未授权/i.test(output)) return "blocked";
+	if (/timed out|timeout|ETIMEDOUT/i.test(output)) return "timeout";
+	if (/aborted|已中止/i.test(output)) return "aborted";
+	if (/command not found|is not recognized as an internal|ENOENT/i.test(output)) return "command_not_found";
+	if (/AssertionError|expected .* got|FAIL|Error:/i.test(output)) return "assertion";
+	return "nonzero_exit";
+}
+```
+
+### 5. 图片分流：四档策略，失败逐级降级
+
+`auto` 只在主模型声明图片输入时直传；否则先走视觉模型，失败再退本地 tesseract。
+
+`packages/coding-agent/src/gateway/feishu/bridge.ts`：
+
+```ts
+private async prepareTurn(session: AgentSession, text: string, images: ImageContent[] | undefined): Promise<GatewayTurn> {
+	if (!images || images.length === 0) return { text };
+	const mode = this.config.imageMode;
+	if (mode === "native") return { text, images };
+	const supportsImage = session.model?.input.includes("image") === true;
+	if (mode === "auto" && supportsImage) return { text, images };
+	const block = await this.describeImages(images, mode);
+	return { text: `${text}\n\n${block}` };
+}
+```
 
 ---
 
 ## 快速开始
 
 ```bash
-# 依赖：Node >= 22.19
 npm install
-
-# 首次构建（需要先 hydrate 模型数据）
-npm run hydrate:model-data
-
-# 交互式 TUI
-npm run dev
-
-# 非交互：执行一条消息后退出（脚本 / CI / 无终端环境）
+npm run dev        # 交互式 TUI
+npm run demo       # 无 API key
 npm run dev -- --model deepseek/deepseek-flash -p "看一下 packages 目录"
-
-# HTTP + SSE 服务（打开内置聊天页）
 npm run serve -- --model deepseek/deepseek-flash --port 8787
-# 浏览器打开 http://127.0.0.1:8787
-
-# 评测（L3 端到端 + L2 轨迹回放）
 npm run eval -- --model deepseek/deepseek-flash --suite agentic
 npm run eval -- --replay .pi/sessions/xxx.jsonl
-
-# 飞书网关（需在 .env 配置 FEISHU_APP_ID/SECRET）
-npm run dev:feishu
+npm run dev:feishu # 需在 .env 配置 FEISHU_APP_ID/SECRET
 ```
 
 Docker（对外监听必须设置 token）：
@@ -147,33 +389,32 @@ Docker（对外监听必须设置 token）：
 PI_SERVER_TOKEN=change-me PI_MODEL=deepseek/deepseek-flash docker compose up --build
 ```
 
-## 可选能力：网页搜索与 MCP
+模型目录数据随仓库提供；更新模型列表才需要 `npm run hydrate:model-data`。
 
-`.pi/settings.json` 是本机个人配置（已 gitignore），新克隆的仓库不会自动带上网页工具。需要时执行：
+## 可选能力
 
 ```bash
-# 网页搜索 / 网页读取（pi-web-access：web_search / fetch_content / get_search_content）
+# 网页搜索 / 读取
 printf '{\n  "packages": ["npm:pi-web-access"]\n}\n' > .pi/settings.json
 npm --prefix .pi/extensions install
 
 # 飞书 MCP（云文档/多维表格/日历/任务/消息）
 npm --prefix .pi/mcp-servers install
-# 并在 .env 配置 FEISHU_APP_ID / FEISHU_APP_SECRET
 
-# 查看 MCP 状态与错误
+# 查看 MCP 状态
 npm run dev -- mcp list
 ```
 
-MCP 的 `exposure`：`direct` 直接声明给模型；`deferred` 需要模型先用 `tool_search` 检索再调用；`hidden` 只给程序或其它工具用。
+MCP `exposure`：`direct` 直接给模型；`deferred` 需先 `tool_search`；`hidden` 只给程序或其它工具用。
 
 ## HTTP API
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/` | 内置聊天页（单文件，无构建） |
+| GET | `/` | 内置聊天页（单文件） |
 | GET | `/health` | 健康检查 |
 | GET | `/metrics` | 请求数、会话数、今日 token/成本 |
-| POST | `/v1/sessions` | 创建会话，返回 `id` 与模型 |
+| POST | `/v1/sessions` | 创建会话 |
 | GET | `/v1/sessions` | 列出会话 |
 | POST | `/v1/sessions/:id/messages` | 发送消息，SSE 返回 `delta` / `tool` / `done` / `error` |
 | DELETE | `/v1/sessions/:id` | 销毁会话 |
@@ -181,12 +422,11 @@ MCP 的 `exposure`：`direct` 直接声明给模型；`deferred` 需要模型先
 ```bash
 TOKEN=change-me
 ID=$(curl -s -X POST localhost:8787/v1/sessions -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
-curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" \
-  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
-  -d '{"text":"用一句话介绍你自己"}'
+curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" -H "authorization: Bearer $TOKEN" \
+  -H "content-type: application/json" -d '{"text":"用一句话介绍你自己"}'
 ```
 
-安全：默认只监听 `127.0.0.1`；设置 `PI_SERVER_TOKEN` 后要求 Bearer token；监听非回环地址且没有 token 会拒绝启动。请求体上限 256 KB。
+默认只监听 `127.0.0.1`；非回环监听必须设置 `PI_SERVER_TOKEN`；请求体上限 256 KB。
 
 ## 评测结果
 
@@ -202,55 +442,73 @@ curl -N -X POST "localhost:8787/v1/sessions/$ID/messages" \
 | deep | deep-long-horizon | 1/1 | 6.0 | bash,ls,plan,read,write | 24,727 | $0.0033 |
 | deep | deep-plan-execute | 1/1 | 5.0 | bash,plan_execute | 57,170 | $0.0069 |
 
-`deep-plan-execute` 的 token 含规划器与执行器子代理，按工作区账本计量。实测计划 3 步：实现 filter 与 summary 同批并行（`并行批次 1`），测试依赖前两步；3 步全部由编排器独立验收通过。规划器自身带 read/grep/find/ls，可先看仓库再拆步。这就是 P&E 相对单 agent 的真实成本（约 3–4 倍），换来可审计、可验收、可并行、失败可重规划。
+`deep-plan-execute` 的 token 含规划器与执行器子代理；实测 3 步，两个独立步骤并行，测试依赖前两步，全部由编排器独立验收。成本约为单 agent 的 3–4 倍。
 
-deep 套件用**隐藏测试**判定：agent 只看到基础用例，边界用例在判定时才注入，用来验证是否真的按规格实现，而不是照着可见测试改。
-
-复现：`npm run eval -- --model deepseek/deepseek-flash --suite deep --repeat 3 --out run.json`，再用 `--compare` 看改动前后差异。评测方法与局限见 [eval/README.md](eval/README.md)。
+deep 套件用**隐藏测试**：agent 只看到基础用例，边界用例在判定时才注入。复现：`npm run eval -- --model deepseek/deepseek-flash --suite deep --repeat 3 --out run.json`，用 `--compare` 对比。方法见 [eval/README.md](eval/README.md)，脱敏原始输出见 [eval/results/baseline/](eval/results/baseline/)。
 
 ## 工程规范
 
 ```bash
-npm run check       # biome + 依赖 pin + TS 相对导入 + 入口图 + tsc --noEmit
-npm test            # 单测（各包 vitest + scripts 的 node:test）
-npm run preflight   # check + test；CI 见 .github/workflows/ci.yml
+npm run check          # biome（写回）+ 依赖 pin + TS 导入 + 入口图 + tsc
+npm run check:ci       # biome（只读）+ 上述检查 + 浏览器冒烟 + 模型数据 + tsc
+npm run build:offline  # 离线构建
+npm run check:package-install  # 8 个包打包并在隔离目录安装
+npm test
 ```
 
----
+每道检查对应一种真实失败模式：
 
-## 目录结构
+| 防线 | 防的是什么 |
+|---|---|
+| `biome check --error-on-warnings` | 风格漂移；CI 只读，不改文件 |
+| `check:pinned-deps` | 依赖 `^` / `~` 导致版本漂移 |
+| `check:runtime-deps` | 用了没在 `dependencies` 声明的包 |
+| `check:ts-imports` | 相对导入漏扩展名 / 路径错误 |
+| `check:entry-graphs` | 入口 bundle 悄悄膨胀 |
+| `check:browser-smoke` | 浏览器产物误引入 Node 内置模块 |
+| `check:model-data` | 生成的模型数据与代码不一致 |
+| `tsc --noEmit` | 类型错误 |
+| `check:package-install` | `dist` 未进入 npm artifact（这次抓到真实的 `files` 缺失） |
+| `npm test` | 行为回归 |
 
-```
-packages/
-  schema/      # JSON Schema 校验器（零依赖）
-  telemetry/   # 可观测性基座
-  ai/          # 多 provider 模型层 + 模型目录
-  mcp/         # MCP 客户端（从零实现）
-  agent/       # agent 运行时核心（agent loop）
-  tui/         # 终端 UI 框架
-  codemode/    # QuickJS/WASM 沙箱
-  coding-agent/# CLI 主应用
-scripts/       # 构建 / 检查 / 测试脚本
-.pi/           # 运行时配置（mcp.json / skills / 飞书 server）
-```
+测试：51 个测试文件；`packages/schema` 补回官方 JSON-Schema-Test-Suite（8,747 例通过、9 例 expected fail）。其余上游测试未导入，见 [docs/upstream.md](docs/upstream.md)。
 
-详细设计见 [docs/architecture.md](docs/architecture.md)。
+## 附录：源码研读笔记
 
-## 这个项目能证明什么、不能证明什么
+1. **会话是可投影的事件日志**：`session-manager.ts` 有 message / info / compaction / context_edit / branch summary；`buildSessionProjection()` 派生上下文。压缩保留尾部、编辑用 `context_edit` 表达，所以分支、编辑、回放都只是"追加一个条目"。
+2. **压缩的难点是切点**：`toolResult` 不能切；切在 assistant 上要带走后续 tool result；切在 turn 中间要生成 turn-prefix 摘要。多数实现坏在切断了 tool call / result 配对。
+3. **工具调用是五段式流水线**：prepareArguments → schema 校验 → `beforeToolCall` → execute → `afterToolCall`。`runToolCall` 让"工具调用工具"也走同一套 hook。
+4. **模型目录是构建产物**：`catalog/generate.ts` 生成 `.models.ts` + `data/*.json`，`.manifest.json` 记录版本与 hash；`build` 联网，`build:offline` 不联网。
+5. **TUI 是差分渲染**：终端是可 diff 的二维缓冲区，只输出变化单元格；直接写 stdout 会破坏渲染，所以状态上报走 `program-status`。
+6. **分层是依赖方向**：编排层不感知具体能力；主动任务、vision、codemode、mcp 都是扩展，`test/layering.test.ts` 兜底。
+
+## 能证明与不能证明
 
 **能证明**
 
-- 理解 agent 的运行时：loop、终止条件、steering、截断 fail-fast、工具生命周期
-- 会把上下文当预算管：压缩切点、工具暴露分级、子代理隔离、每日配额
-- 能做分层与可扩展：编排 / 应用 / 适配三层，有能力注册与守卫测试
-- 能做工程化交付：HTTP + SSE、内置聊天页、Docker、CI、评测 harness
-- 能诚实评估：有 pass@1、成本、轮数，也写明评测的局限
+- 系统读过上游 8 个包：消息边界、事件流投影、压缩切点、工具声明 diff、模型目录管线
+- 改动可复核：602 个源文件 SHA 比对，38 修改、48 新增，测试与评测基线都在仓库
+- 理解 agent 运行时：loop、终止、steering、截断 fail-fast、工具生命周期
+- 会把上下文当预算：压缩切点、工具暴露分级、子代理隔离、每日配额
+- 能做分层与扩展：编排 / 应用 / 适配三层，有守卫测试
+- 能做工程化交付：HTTP + SSE、聊天页、Docker、CI、评测 harness
+- 能做技术选型并说明代价：为什么用 pi，为什么不用 LangChain / SQLite / 向量库 / 容器沙箱
+- 能产品化：飞书审批、语音 ASR/TTS、图片四档降级、文件收发、主动任务
+- 零依赖 schema 校验器通过官方套件（8,747 例）
+- 能诚实评估：pass@1、成本、轮数，以及评测的局限
 
 **不能证明**
 
-- 这 14 万行里大部分是 pi 原始代码（MIT）。个人增量约 3–4 千行：分层改造、主动任务、子代理、预算与进度、评测、HTTP 服务、测试与文档。面试请按"改造与理解"讲。
+- 15 万行里大部分是 pi 原始代码（MIT）。个人增量约 9.7 千行：48 个新增源码（约 6.7k 行）+ 43 个测试（约 3k 行），另有 38 个上游文件被修改。见 [docs/upstream.md](docs/upstream.md)。
+- 上游 `test/` 大部分未导入：个人测试 43 个覆盖增量；补回了 schema 的 8 个，其余（ai / coding-agent / tui / mcp）仍未导入。
 - 没有大规模生产流量、没有 SWE-bench 排名、没有多租户隔离。
 - 安全边界是审批 + 启发式，不是沙箱。
+
+**下一步**
+
+- 补回 mcp / tui / ai 的上游测试（schema 已完成）
+- 把评测接入 CI 门禁（当前需要模型密钥，只在本地跑）
+- 远程部署时加执行隔离（当前只做单用户本地优先）
 
 ## 许可
 

@@ -1,0 +1,49 @@
+{
+  "generatedAt": "2026-11-27T23:27:52.415Z",
+  "model": "deepseek/deepseek-flash",
+  "suite": "all",
+  "repeat": 1,
+  "results": [
+    {
+      "taskId": "deep-long-horizon",
+      "suite": "deep",
+      "description": "先计划再实现，跨模块并验证边界",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 6,
+      "toolCalls": 13,
+      "toolNames": [
+        "bash",
+        "ls",
+        "plan",
+        "read",
+        "write"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 3340,
+        "output": 1803,
+        "totalTokens": 24727,
+        "cost": 0.0032831040000000002
+      },
+      "durationMs": 7923,
+      "runIndex": 0
+    }
+  ],
+  "summary": {
+    "runs": 1,
+    "passed": 1,
+    "passRate": 1,
+    "avgTokens": 24727,
+    "avgCost": 0.0032831040000000002,
+    "avgTurns": 6,
+    "totalCost": 0.0032831040000000002,
+    "perTask": {
+      "deep-long-horizon": {
+        "runs": 1,
+        "passed": 1
+      }
+    }
+  }
+}

@@ -134,6 +134,16 @@ npm run eval -- --replay .pi/sessions/xxx.jsonl
 
 **输出**：按任务聚合的通过数、平均轮数、实际用到的工具、tokens、成本、耗时；汇总 pass@k、平均 token/成本/轮数。评测调用计入当日预算账本。
 
+## 已提交的基线结果
+
+`eval/results/baseline/` 是 README 评测表格对应的原始输出（已删除本机路径），可用于 `--compare`：
+
+```bash
+npm run eval -- --model deepseek/deepseek-flash --suite agentic --compare eval/results/baseline/agentic.json
+```
+
+
+
 ## 五、未来扩展
 
 - CI 门禁：PR 前跑 L1 不变量 + smoke 套件，pass@1 低于阈值阻止合并

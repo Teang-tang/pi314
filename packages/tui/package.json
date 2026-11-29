@@ -25,5 +25,10 @@
   "devDependencies": {
     "@xterm/headless": "5.5.0",
     "chalk": "6.0.0"
-  }
+  },
+  "files": [
+    "dist",
+    "native",
+    "README.md"
+  ]
 }

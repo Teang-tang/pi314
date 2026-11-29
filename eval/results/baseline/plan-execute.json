@@ -1,0 +1,46 @@
+{
+  "generatedAt": "2026-11-28T01:55:44.795Z",
+  "model": "deepseek/deepseek-flash",
+  "suite": "all",
+  "repeat": 1,
+  "results": [
+    {
+      "taskId": "deep-plan-execute",
+      "suite": "deep",
+      "description": "用 Plan-and-Execute 完成三步任务",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 5,
+      "toolCalls": 5,
+      "toolNames": [
+        "bash",
+        "plan_execute"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 8962,
+        "output": 3280,
+        "totalTokens": 57170,
+        "cost": 0.006894168
+      },
+      "durationMs": 19292,
+      "runIndex": 0
+    }
+  ],
+  "summary": {
+    "runs": 1,
+    "passed": 1,
+    "passRate": 1,
+    "avgTokens": 57170,
+    "avgCost": 0.006894168,
+    "avgTurns": 5,
+    "totalCost": 0.006894168,
+    "perTask": {
+      "deep-plan-execute": {
+        "runs": 1,
+        "passed": 1
+      }
+    }
+  }
+}

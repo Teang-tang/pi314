@@ -4,9 +4,14 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -14,8 +19,14 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: 类型与工程检查
-        run: npm run check
+      - name: 类型与工程检查（只读，不改文件）
+        run: npm run check:ci
+      - name: 离线构建
+        run: npm run build:offline
+      - name: 包安装冒烟（8 个包分别打包并在隔离目录安装）
+        run: npm run check:package-install
+      - name: 离线运行时冒烟（不调用模型）
+        run: npm run dev -- --list-models deepseek
       - name: 单元测试
         run: npm test
       # 端到端评测需要模型密钥，不在 CI 里跑；本地用 npm run eval。

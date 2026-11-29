@@ -4,7 +4,8 @@ COPY package.json package-lock.json .npmrc biome.json tsconfig.json tsconfig.bas
 COPY packages ./packages
 COPY scripts ./scripts
 RUN npm ci --no-audit --no-fund
-RUN npm run build
+# 模型目录数据已随仓库提供，构建不需要联网。
+RUN npm run build:offline
 
 FROM node:22-slim
 WORKDIR /app

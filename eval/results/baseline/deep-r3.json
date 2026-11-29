@@ -1,0 +1,178 @@
+{
+  "generatedAt": "2026-11-27T23:09:11.874Z",
+  "model": "deepseek/deepseek-flash",
+  "suite": "deep",
+  "repeat": 3,
+  "results": [
+    {
+      "taskId": "deep-cross-module",
+      "suite": "deep",
+      "description": "跨四个模块定位字符串拼接 bug",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 5,
+      "toolCalls": 8,
+      "toolNames": [
+        "bash",
+        "edit",
+        "find",
+        "ls",
+        "read"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 2786,
+        "output": 950,
+        "totalTokens": 15768,
+        "cost": 0.0020479919999999998
+      },
+      "durationMs": 6544,
+      "runIndex": 0
+    },
+    {
+      "taskId": "deep-hidden-tests",
+      "suite": "deep",
+      "description": "按规格实现时长解析，隐藏测试验证泛化",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 5,
+      "toolCalls": 4,
+      "toolNames": [
+        "bash",
+        "write"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 2834,
+        "output": 1829,
+        "totalTokens": 18871,
+        "cost": 0.003130248
+      },
+      "durationMs": 9012,
+      "runIndex": 0
+    },
+    {
+      "taskId": "deep-cross-module",
+      "suite": "deep",
+      "description": "跨四个模块定位字符串拼接 bug",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 5,
+      "toolCalls": 8,
+      "toolNames": [
+        "bash",
+        "edit",
+        "ls",
+        "read"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 2841,
+        "output": 868,
+        "totalTokens": 15997,
+        "cost": 0.001967628
+      },
+      "durationMs": 5367,
+      "runIndex": 1
+    },
+    {
+      "taskId": "deep-hidden-tests",
+      "suite": "deep",
+      "description": "按规格实现时长解析，隐藏测试验证泛化",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 5,
+      "toolCalls": 6,
+      "toolNames": [
+        "bash",
+        "find",
+        "ls",
+        "read",
+        "write"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 2780,
+        "output": 1733,
+        "totalTokens": 17569,
+        "cost": 0.002991936
+      },
+      "durationMs": 8648,
+      "runIndex": 1
+    },
+    {
+      "taskId": "deep-cross-module",
+      "suite": "deep",
+      "description": "跨四个模块定位字符串拼接 bug",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 6,
+      "toolCalls": 8,
+      "toolNames": [
+        "bash",
+        "edit",
+        "find",
+        "read"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 2980,
+        "output": 714,
+        "totalTokens": 18414,
+        "cost": 0.00183912
+      },
+      "durationMs": 5418,
+      "runIndex": 2
+    },
+    {
+      "taskId": "deep-hidden-tests",
+      "suite": "deep",
+      "description": "按规格实现时长解析，隐藏测试验证泛化",
+      "model": "deepseek/deepseek-flash",
+      "pass": true,
+      "reason": "ok",
+      "turns": 5,
+      "toolCalls": 6,
+      "toolNames": [
+        "bash",
+        "find",
+        "ls",
+        "read",
+        "write"
+      ],
+      "usedDelegate": false,
+      "usage": {
+        "input": 2766,
+        "output": 1422,
+        "totalTokens": 16604,
+        "cost": 0.0026106959999999996
+      },
+      "durationMs": 7380,
+      "runIndex": 2
+    }
+  ],
+  "summary": {
+    "runs": 6,
+    "passed": 6,
+    "passRate": 1,
+    "avgTokens": 17204,
+    "avgCost": 0.0024312699999999997,
+    "avgTurns": 5.166666666666667,
+    "totalCost": 0.014587619999999999,
+    "perTask": {
+      "deep-cross-module": {
+        "runs": 3,
+        "passed": 3
+      },
+      "deep-hidden-tests": {
+        "runs": 3,
+        "passed": 3
+      }
+    }
+  }
+}

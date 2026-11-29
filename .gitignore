@@ -8,7 +8,9 @@ dist/
 packages/*/dist/
 packages/*/dist-chrome/
 packages/*/dist-firefox/
-packages/ai/src/providers/data/
+# 模型目录数据随仓库提供（约 570 KB），保证 fresh clone 不联网也能运行。
+# 需要更新模型列表时跑 `npm run hydrate:model-data`，再提交该目录。
+# packages/ai/src/providers/data/
 packages/ai/src/providers/.model-generation-*/
 *.cpuprofile
 
@@ -52,7 +54,8 @@ todo.md
 .pi/plans/
 .pi/proactive.json
 .pi/gateway/
-eval/results/
+eval/results/*
+!eval/results/baseline/
 .playwright-mcp/
 .pi/ocr/
 .pi/logs/
