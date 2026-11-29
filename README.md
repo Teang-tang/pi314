@@ -1,5 +1,9 @@
 # pi314
 
+[![ci](https://github.com/Teang-tang/pi314/actions/workflows/ci.yml/badge.svg)](https://github.com/Teang-tang/pi314/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![node](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen)](package.json)
+
 个人 agent 运行时：**编码代理** + **飞书个人助手**。8 包 monorepo，在上游 pi 的基础上重构 agent loop、工具调用、上下文压缩、三层记忆、MCP 客户端与 TUI，不依赖 LangChain / LangGraph。
 
 **核心问题**：LLM 是无状态单次问答；真实任务需要多步执行、失败自纠、跨会话记忆与可控成本。差距在 Harness，不在模型。
@@ -9,6 +13,16 @@
 - 做了什么：在上游 15 万行代码上改 38 个文件、新增 48 个源码文件，重点补运行时护栏、记忆、飞书网关、评测与 CI
 - 最难的三个点：压缩切点不切断 tool 配对、工具声明与运行时的 diff、多模态网关的降级链
 - 怎么验证：`npm run demo`（无 key）、`npm test`、`eval/results/baseline/` 的脱敏结果
+
+**项目状态**
+
+| 项 | 值 |
+|---|---|
+| 版本 | 0.0.3（仓库快照，不发布 npm） |
+| 状态 | 个人项目，单用户本地优先；非生产级多租户 |
+| 运行环境 | Node >= 22.19；Windows / macOS / Linux |
+| 数据 | 本地 `.pi/`，已 gitignore |
+| 许可 | MIT（基于 pi） |
 
 > 基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT）深度重构。基线、增删清单见 [docs/upstream.md](docs/upstream.md)。
 
@@ -372,6 +386,8 @@ private async prepareTurn(session: AgentSession, text: string, images: ImageCont
 
 ## 快速开始
 
+**前提**：Node >= 22.19、npm；可选 ffmpeg（语音转写兜底）、tesseract 语言包（OCR 首次下载到 `.pi/ocr/`）。
+
 ```bash
 npm install
 npm run dev        # 交互式 TUI
@@ -390,6 +406,33 @@ PI_SERVER_TOKEN=change-me PI_MODEL=deepseek/deepseek-flash docker compose up --b
 ```
 
 模型目录数据随仓库提供；更新模型列表才需要 `npm run hydrate:model-data`。
+
+## 配置参考
+
+完整默认值见 [.env.example](.env.example)。本机配置 `.pi/settings.json` / `.pi/mcp.json` 按需创建，已 gitignore。
+
+| 分组 | 变量 | 作用 |
+|---|---|---|
+| 模型 | `DEEPSEEK_API_KEY`（或 `/login` 存 auth.json）、`PI_MODEL` | 模型凭据与默认模型 |
+| 记忆 | `EMBEDDING_*`、`PI_EMBED_THRESHOLD` | 向量检索；失败降级关键词 |
+| 飞书 | `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_IDS`、`FEISHU_CONFIRM_TOOLS`、`FEISHU_APPROVAL_TIMEOUT_MS` | 网关凭据、白名单、审批 |
+| 图片 | `FEISHU_IMAGE_MODE`、`VISION_API_URL`、`VISION_MODEL`、`VISION_API_KEY`、`FEISHU_OCR_LANGS` | native / auto / vlm / ocr |
+| 语音 | `ASR_*`、`TTS_*`、`FEISHU_VOICE_REPLY`、`FEISHU_TTS_SUMMARY_*`、`FFMPEG_PATH` | 转写、合成、摘要 |
+| 预算 | `PI_DAILY_TOKEN_BUDGET`、`PI_DAILY_COST_BUDGET` | 每日硬闸门 |
+| 子代理 | `PI_MAX_CONCURRENT_SUBAGENTS`、`PI_SUBAGENT_TIMEOUT_MS` | 并发与超时 |
+| 会话 | `PI_SESSION_KEEP`、`PI_SESSION_MAX_AGE_DAYS` | 保留策略 |
+| 服务 | `PI_SERVER_TOKEN`、`PI_MODEL` | HTTP / Docker |
+
+## 故障排查
+
+| 现象 | 先查 |
+|---|---|
+| `npm run dev` 报模型数据缺失 | 确认 `packages/ai/src/providers/data/` 存在；更新模型跑 `npm run hydrate:model-data` |
+| `npm run serve` 拒绝启动 | 监听非回环地址必须设置 `PI_SERVER_TOKEN` |
+| 飞书不回消息 | `FEISHU_APP_ID/SECRET`、长连接是否建立、`FEISHU_ALLOWED_OPEN_IDS` 是否包含你 |
+| 语音转写失败 | `ASR_API_KEY`；opus 转写被拒时安装 ffmpeg 并设置 `FFMPEG_PATH` |
+| 图片识别失败 | `VISION_API_KEY`；OCR 首次会下载语言包到 `.pi/ocr/` |
+| `npm test` 失败 | Node >= 22.19；先跑 `npm run check:ci` 定位类型/工程问题 |
 
 ## 可选能力
 
@@ -469,9 +512,16 @@ npm test
 | `check:model-data` | 生成的模型数据与代码不一致 |
 | `tsc --noEmit` | 类型错误 |
 | `check:package-install` | `dist` 未进入 npm artifact（这次抓到真实的 `files` 缺失） |
+| `check:readme` | README 本地链接 / 目录锚点失效 |
 | `npm test` | 行为回归 |
 
 测试：51 个测试文件；`packages/schema` 补回官方 JSON-Schema-Test-Suite（8,747 例通过、9 例 expected fail）。其余上游测试未导入，见 [docs/upstream.md](docs/upstream.md)。
+
+## 贡献与版本
+
+- 流程见 [CONTRIBUTING.md](CONTRIBUTING.md)；变更见 [CHANGELOG.md](CHANGELOG.md)；安全策略见 [SECURITY.md](SECURITY.md)。
+- 提交前：`npm run check:ci && npm test`。
+- 本仓库不发布 npm 包；版本号仅用于本地快照。
 
 ## 附录：源码研读笔记
 
@@ -510,6 +560,9 @@ npm test
 - 把评测接入 CI 门禁（当前需要模型密钥，只在本地跑）
 - 远程部署时加执行隔离（当前只做单用户本地优先）
 
-## 许可
+## 第三方与许可
 
-[MIT](LICENSE)。基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT）二次开发。
+- 本项目 [MIT](LICENSE)，基于 [earendil-works/pi](https://github.com/earendil-works/pi)（MIT）。
+- `packages/schema`、`packages/mcp` 的第三方声明见各自 `THIRD_PARTY_NOTICES`。
+- schema 测试包含官方 JSON-Schema-Test-Suite（MIT），夹具目录内附 LICENSE。
+- 模型目录数据来自 models.dev / OpenRouter。

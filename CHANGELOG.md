@@ -30,11 +30,13 @@
 - print 模式与网页模式下内置扩展未加载
 - Plan-and-Execute 并行步骤修改同一文件的冲突
 - Windows 下 schema conformance 测试的路径分隔符问题
+- 定时任务测试改用本地时间构造，修复 CI（UTC）下的时区性失败
 - 打包时 `files` 缺失导致 `dist` 未进入 npm artifact
 
 ### 工程
 
 - CI：只读检查、离线构建、包安装冒烟、运行时冒烟
 - 新增 `SECURITY.md`、`CONTRIBUTING.md`、`docs/upstream.md`、评测基线 `eval/results/baseline/`
+- README 增加徽章、项目状态、配置参考、故障排查；新增 `check:readme` 校验本地链接与锚点
 - 开发脚本归入 `scripts/dev/`
 - 删除 11 个确认无引用的死文件/脚本（含上游 `core/index.ts` 聚合出口、`ai/utils/sleep.ts`），清理前后 `check:ci` 与全量测试保持通过

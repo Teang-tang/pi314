@@ -1,6 +1,23 @@
 {
   "name": "pi-monorepo",
   "private": true,
+  "description": "Personal agent runtime: coding agent + Feishu assistant, built on pi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Teang-tang/pi314.git"
+  },
+  "homepage": "https://github.com/Teang-tang/pi314#readme",
+  "bugs": {
+    "url": "https://github.com/Teang-tang/pi314/issues"
+  },
+  "keywords": [
+    "agent",
+    "coding-agent",
+    "llm",
+    "mcp",
+    "feishu",
+    "typescript"
+  ],
   "type": "module",
   "workspaces": [
     "packages/*"
@@ -21,9 +38,10 @@
     "build:native:darwin": "npm --prefix packages/tui run build:native:darwin",
     "build:native:linux": "npm --prefix packages/tui run build:native:linux",
     "build:native:win32": "npm --prefix packages/tui run build:native:win32",
-    "check": "node scripts/biome-check.mjs --write && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && tsc --noEmit",
-    "check:ci": "node scripts/biome-check.mjs && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && npm run check:browser-smoke && npm --prefix packages/ai run check:model-data && tsc --noEmit",
+    "check": "node scripts/biome-check.mjs --write && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && npm run check:readme && tsc --noEmit",
+    "check:ci": "node scripts/biome-check.mjs && npm run check:pinned-deps && npm run check:runtime-deps && npm run check:ts-imports && npm run check:entry-graphs && npm run check:browser-smoke && npm --prefix packages/ai run check:model-data && npm run check:readme && tsc --noEmit",
     "check:browser-smoke": "node scripts/check-browser-smoke.mjs",
+    "check:readme": "node scripts/check-readme-links.mjs",
     "check:pinned-deps": "node scripts/check-pinned-deps.mjs",
     "check:runtime-deps": "node scripts/check-runtime-deps.mjs",
     "check:package-install": "node scripts/check-package-install.mjs",
