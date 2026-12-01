@@ -75,11 +75,18 @@ afterEach(() => {
 });
 
 describe("HTTP 服务", () => {
-	it("Bearer 校验", () => {
-		expect(isAuthorized(undefined, undefined)).toBe(true);
+	it("Bearer 校验：未配置 token 时一律拒绝", () => {
+		expect(isAuthorized(undefined, undefined)).toBe(false);
+		expect(isAuthorized("Bearer anything", undefined)).toBe(false);
 		expect(isAuthorized(undefined, "secret")).toBe(false);
 		expect(isAuthorized("Bearer secret", "secret")).toBe(true);
 		expect(isAuthorized("Bearer other", "secret")).toBe(false);
+	});
+
+	it("未配置 token 时拒绝启动", async () => {
+		await expect(
+			startServer({ cwd: dir, modelRuntime: {} as unknown as ModelRuntime, model, port: 0 }),
+		).rejects.toThrow(/PI_SERVER_TOKEN/);
 	});
 
 	it("健康检查、鉴权、会话与 SSE 流", async () => {

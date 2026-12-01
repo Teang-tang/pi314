@@ -1,20 +1,28 @@
 /**
  * 非交互模式（`-p/--print`）：执行一条消息、打印最终回复、退出。
  *
- * 这是同一套 AgentSession，只是没有 TUI。适用于脚本、CI、以及没有终端的
- * 环境（管道、后台任务）。与交互模式共享设置、扩展、技能和项目信任。
+ * 这是同一套 AgentSession，只是没有 TUI。与交互模式共用
+ * `bootstrapAgentRuntime`，因此 `--session/--continue/--fork/--model/--thinking/
+ * --api-key/--system-prompt/--tools/--models` 以及项目信任参数都会生效。
  */
 
 import { contentText } from "@earendil-works/pi-ai";
+import chalk from "chalk";
 import { getAgentDir } from "../config.ts";
-import { ModelRuntime } from "../core/model-runtime.ts";
-import { DefaultResourceLoader } from "../core/resource-loader.ts";
-import { createAgentSession } from "../core/sdk.ts";
-import { getDefaultSessionDir, SessionManager } from "../core/session-manager.ts";
+import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
+import { applyHttpProxySettings, configureHttpDispatcher } from "../core/http-dispatcher.ts";
+import { collectSettingsDiagnostics, deduplicateDiagnostics } from "../core/settings-diagnostics.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
 import { builtInExtensions } from "../extensions/index.ts";
-import type { Args } from "./args.ts";
-import { resolveModelSpec } from "./model-spec.ts";
+import { writeDiagnosticsToStderr } from "../modes/diagnostics-stderr.ts";
+import { type Args, normalizeSessionName } from "./args.ts";
+import { bootstrapAgentRuntime } from "./runtime-bootstrap.ts";
+import {
+	createSessionManager,
+	resolveSessionDir,
+	validateForkFlags,
+	validateSessionIdFlags,
+} from "./session-target.ts";
 
 /** 返回进程退出码：0 成功，1 模型/执行失败，2 用法错误。 */
 export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<number> {
@@ -24,43 +32,66 @@ export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<num
 		return 2;
 	}
 
-	const modelRuntime = await ModelRuntime.create({});
-	const model = args.model ? resolveModelSpec(modelRuntime, args.model) : modelRuntime.getModels()[0];
-	if (!model) {
-		console.error(
-			args.model
-				? `找不到模型：${args.model}。格式 provider/model，例如 deepseek/deepseek-flash。`
-				: "没有可用模型：先登录（pi auth login）或配置 API key。",
-		);
-		return 2;
+	validateForkFlags(args);
+	validateSessionIdFlags(args);
+
+	const agentDir = getAgentDir();
+	// 先以“未信任”创建：真正的信任决策在 bootstrap 里按 trustStore / --approve 解析。
+	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
+	applyHttpProxySettings(settingsManager.getGlobalSettings().httpProxy);
+	configureHttpDispatcher(settingsManager.getHttpIdleTimeoutMs());
+
+	const sessionDir = resolveSessionDir(args, settingsManager);
+	const sessionManager = await createSessionManager(args, cwd, sessionDir, settingsManager, {
+		allowPicker: false,
+	});
+	if (args.name !== undefined) {
+		const name = normalizeSessionName(args.name);
+		if (name === undefined) {
+			console.error(chalk.red("Error: --name requires a non-empty value"));
+			return 2;
+		}
+		sessionManager.appendSessionInfo(name);
 	}
 
-	const settingsManager = SettingsManager.create(cwd, getAgentDir(), { projectTrusted: true });
-	const resourceLoader = new DefaultResourceLoader({
+	const { runtime, runtimeDiagnostics } = await bootstrapAgentRuntime({
+		parsed: args,
 		cwd,
-		agentDir: getAgentDir(),
-		settingsManager,
-		extensionFactories: builtInExtensions,
-	});
-	await resourceLoader.reload();
-	const sessionManager = SessionManager.create(cwd, getDefaultSessionDir(cwd));
-
-	const { session } = await createAgentSession({
-		cwd,
-		modelRuntime,
-		settingsManager,
-		resourceLoader,
+		agentDir,
 		sessionManager,
-		model,
-		...(args.tools ? { tools: args.tools } : {}),
-		...(args.excludeTools ? { excludeTools: args.excludeTools } : {}),
+		startupSettingsManager: settingsManager,
+		extensionFactories: [...builtInExtensions],
+		appMode: "print",
+		trustPromptMode: "print",
 	});
+	const startupDiagnostics = deduplicateDiagnostics([
+		...collectSettingsDiagnostics(settingsManager),
+		...runtimeDiagnostics,
+	]);
+	writeDiagnosticsToStderr(startupDiagnostics);
+
+	// print 模式没有 TUI 生命周期：与旧行为一致地只释放会话，并等待凭证写入落盘。
+	const dispose = async (): Promise<void> => {
+		runtime.session.dispose();
+		await runtime.services.modelRuntime.settleCredentialWrites();
+	};
+
+	if (runtime.diagnostics.some((diagnostic) => diagnostic.type === "error")) {
+		await dispose();
+		return 1;
+	}
+	const session = runtime.session;
+	if (!session.model) {
+		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		await dispose();
+		return 1;
+	}
 
 	try {
 		await session.prompt(prompt, { expandPromptTemplates: true });
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));
-		session.dispose();
+		await dispose();
 		return 1;
 	}
 
@@ -70,6 +101,6 @@ export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<num
 	if (failed) console.error(lastAssistant.errorMessage ?? "模型请求失败");
 	console.log(text || "(没有产生文本回复)");
 
-	session.dispose();
+	await dispose();
 	return failed ? 1 : 0;
 }

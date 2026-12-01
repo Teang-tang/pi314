@@ -10,8 +10,8 @@
  *   POST /v1/sessions/:id/messages  发送消息，SSE 流式返回
  *   DELETE /v1/sessions/:id  销毁会话
  *
- * 安全：默认只监听 127.0.0.1；配置 PI_SERVER_TOKEN 后要求 Bearer token；
- * 监听非回环地址且没有 token 时拒绝启动。请求体有大小上限。
+ * 安全：默认只监听 127.0.0.1；必须配置 bearer token（`PI_SERVER_TOKEN`），
+ * 未配置时拒绝启动。请求体有大小上限；会话数量与空闲时间有上限。
  */
 
 import { randomUUID } from "node:crypto";
@@ -29,6 +29,9 @@ import { builtInExtensions } from "../extensions/index.ts";
 import { CHAT_UI_HTML } from "./ui.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
+const MAX_SESSIONS = 8;
+const IDLE_TTL_MS = 30 * 60_000;
+const SWEEP_INTERVAL_MS = 60_000;
 
 export interface ServerOptions {
 	cwd: string;
@@ -36,7 +39,7 @@ export interface ServerOptions {
 	model: Model<any>;
 	host?: string;
 	port?: number;
-	/** 未配置时只允许回环地址访问。 */
+	/** Bearer token；为空时拒绝启动。 */
 	token?: string;
 	/** 测试注入点：用假会话替代真实 AgentSession。 */
 	createSession?: (id: string) => Promise<AgentSession>;
@@ -50,18 +53,18 @@ export interface RunningServer {
 interface SessionEntry {
 	session: AgentSession;
 	queue: Promise<void>;
+	/** 最近一次被访问的时间，用于空闲回收。 */
+	lastUsedAt: number;
+	/** 正在执行的 prompt 数量；>0 时不会被空闲回收。 */
+	active: number;
 }
 
-/** Bearer token 校验；未配置 token 时放行（由监听地址兜底）。 */
+/** Bearer token 校验；未配置 token 时一律拒绝。 */
 export function isAuthorized(header: string | undefined, token: string | undefined): boolean {
-	if (!token) return true;
+	if (!token) return false;
 	if (!header) return false;
 	const match = /^Bearer\s+(.+)$/i.exec(header.trim());
 	return match?.[1] === token;
-}
-
-function isLoopbackHost(host: string): boolean {
-	return host === "127.0.0.1" || host === "localhost" || host === "::1";
 }
 
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
@@ -69,7 +72,6 @@ function writeJson(res: ServerResponse, status: number, body: unknown): void {
 	res.writeHead(status, {
 		"Content-Type": "application/json; charset=utf-8",
 		"Content-Length": Buffer.byteLength(payload),
-		"Access-Control-Allow-Origin": "*",
 	});
 	res.end(payload);
 }
@@ -123,9 +125,10 @@ async function defaultCreateSession(options: ServerOptions, id: string): Promise
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
 	const host = options.host ?? "127.0.0.1";
 	const port = options.port ?? 8787;
-	if (!isLoopbackHost(host) && !options.token) {
-		throw new Error("监听非回环地址时必须配置 PI_SERVER_TOKEN，否则任何人可调用本机工具。");
+	if (!options.token) {
+		throw new Error("必须配置 PI_SERVER_TOKEN，否则请求无法鉴权。");
 	}
+	const token = options.token;
 
 	const startedAt = Date.now();
 	const sessions = new Map<string, SessionEntry>();
@@ -137,6 +140,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 		sessions.clear();
 	};
 
+	/** 回收超过空闲 TTL 且当前没有运行中任务的会话。 */
+	const sweepIdle = (): void => {
+		const now = Date.now();
+		for (const [id, entry] of sessions) {
+			if (entry.active > 0) continue;
+			if (now - entry.lastUsedAt <= IDLE_TTL_MS) continue;
+			entry.session.dispose();
+			sessions.delete(id);
+		}
+	};
+	const sweeper = setInterval(sweepIdle, SWEEP_INTERVAL_MS);
+	sweeper.unref?.();
+
 	const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
 		counters.requests++;
 		const requestId = randomUUID();
@@ -145,7 +161,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
 		if (req.method === "OPTIONS") {
 			res.writeHead(204, {
-				"Access-Control-Allow-Origin": "*",
 				"Access-Control-Allow-Headers": "authorization, content-type",
 				"Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
 			});
@@ -167,7 +182,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 			return;
 		}
 
-		if (!isAuthorized(req.headers.authorization, options.token)) {
+		if (!isAuthorized(req.headers.authorization, token)) {
 			writeJson(res, 401, { error: "未授权：需要 Bearer token" });
 			return;
 		}
@@ -186,9 +201,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 		}
 
 		if (url.pathname === "/v1/sessions" && req.method === "POST") {
+			sweepIdle();
+			if (sessions.size >= MAX_SESSIONS) {
+				writeJson(res, 429, { error: `会话数已达上限（${MAX_SESSIONS}），请先删除空闲会话` });
+				return;
+			}
 			const id = randomUUID();
 			const session = await factory(id);
-			sessions.set(id, { session, queue: Promise.resolve() });
+			sessions.set(id, { session, queue: Promise.resolve(), lastUsedAt: Date.now(), active: 0 });
 			writeJson(res, 201, { id, model: `${options.model.provider}/${options.model.id}` });
 			return;
 		}
@@ -212,15 +232,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 				writeJson(res, 400, { error: "缺少 text" });
 				return;
 			}
+			entry.lastUsedAt = Date.now();
 
 			res.writeHead(200, {
 				"Content-Type": "text/event-stream; charset=utf-8",
 				"Cache-Control": "no-cache, no-transform",
 				Connection: "keep-alive",
-				"Access-Control-Allow-Origin": "*",
 				"X-Request-Id": requestId,
 			});
 			counters.messages++;
+
+			let finished = false;
+			let started = false;
+			// 客户端断开 SSE 时取消本轮生成，避免任务在后台空转。
+			const abortOnClose = () => {
+				if (!finished && started) void entry.session.abort();
+			};
+			res.on("close", abortOnClose);
 
 			const before = entry.session.messages.length;
 			const unsubscribe = entry.session.subscribe((event) => {
@@ -234,7 +262,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 			});
 
 			// 同一会话的请求串行执行，避免并发 prompt 破坏 transcript。
-			const run = entry.queue.then(() => entry.session.prompt(text, { expandPromptTemplates: false }));
+			const run = entry.queue.then(() => {
+				started = true;
+				entry.active++;
+				return entry.session.prompt(text, { expandPromptTemplates: false });
+			});
 			entry.queue = run.then(
 				() => undefined,
 				() => undefined,
@@ -257,6 +289,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 				counters.errors++;
 				writeSse(res, "error", { message: error instanceof Error ? error.message : String(error) });
 			} finally {
+				finished = true;
+				res.off("close", abortOnClose);
+				if (started) entry.active--;
+				entry.lastUsedAt = Date.now();
 				unsubscribe();
 				res.end();
 			}
@@ -301,6 +337,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 	return {
 		url: `http://${host}:${actualPort}`,
 		async close(): Promise<void> {
+			clearInterval(sweeper);
 			disposeAll();
 			server.closeAllConnections();
 			await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));

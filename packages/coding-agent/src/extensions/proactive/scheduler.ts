@@ -33,6 +33,8 @@ export class ProactiveScheduler {
 	private readonly cronCache = new Map<string, CronSpec>();
 	private readonly fired = new Set<string>();
 	private timer: NodeJS.Timeout | undefined;
+	/** 防止 30s tick 与手动 tick 重入，导致同一分钟内的任务被并发触发。 */
+	private ticking = false;
 
 	constructor(options: ProactiveSchedulerOptions) {
 		this.options = options;
@@ -53,29 +55,35 @@ export class ProactiveScheduler {
 
 	/** 执行一次检查。公开出来供测试直接驱动。 */
 	async tick(now: Date = this.options.now?.() ?? new Date()): Promise<void> {
-		let jobs: ProactiveJob[];
+		if (this.ticking) return;
+		this.ticking = true;
 		try {
-			jobs = (this.options.loadJobs ?? (() => readJobs(this.cwd)))();
-		} catch (error) {
-			this.report(error);
-			return;
-		}
-
-		for (const job of jobs) {
-			if (!job.enabled) continue;
-			const chatId = job.chatId ?? this.options.defaultChatId();
-			if (!chatId) continue;
+			let jobs: ProactiveJob[];
 			try {
-				if (job.schedule.kind === "once") {
-					await this.tickOnce(job, chatId, now);
-				} else {
-					await this.tickCron(job, chatId, now);
-				}
+				jobs = (this.options.loadJobs ?? (() => readJobs(this.cwd)))();
 			} catch (error) {
-				this.report(error, job);
+				this.report(error);
+				return;
 			}
+
+			for (const job of jobs) {
+				if (!job.enabled) continue;
+				const chatId = job.chatId ?? this.options.defaultChatId();
+				if (!chatId) continue;
+				try {
+					if (job.schedule.kind === "once") {
+						await this.tickOnce(job, chatId, now);
+					} else {
+						await this.tickCron(job, chatId, now);
+					}
+				} catch (error) {
+					this.report(error, job);
+				}
+			}
+			this.prune();
+		} finally {
+			this.ticking = false;
 		}
-		this.prune();
 	}
 
 	private async tickOnce(job: ProactiveJob, chatId: string, now: Date): Promise<void> {
@@ -124,6 +132,12 @@ export class ProactiveScheduler {
 
 	private prune(): void {
 		if (this.fired.size <= MAX_FIRED_KEYS) return;
-		this.fired.clear();
+		// Set 按插入顺序迭代：淘汰最旧的键，保留最近分钟的去重记录。
+		// 直接 clear() 会让清空后的同一分钟再次触发（重复推送）。
+		const target = Math.floor(MAX_FIRED_KEYS / 2);
+		for (const key of this.fired) {
+			if (this.fired.size <= target) break;
+			this.fired.delete(key);
+		}
 	}
 }

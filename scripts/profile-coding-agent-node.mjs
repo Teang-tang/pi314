@@ -349,9 +349,6 @@ async function runBuild(bundle) {
 
 function getRuntimeCommand(runtime, mode, profileDir, profileName, cpuProfile, nodeEntryPath) {
 	const benchmarkArgs = ["--no-session"];
-	if (mode === "rpc") {
-		benchmarkArgs.push("--mode", "rpc");
-	}
 
 	if (runtime === "bun") {
 		const args = [];
@@ -577,7 +574,7 @@ async function main() {
 	}
 	if (runtime === "bun") {
 		process.stdout.write(
-			`Using Bun runtime with ${options.mode === "rpc" ? "packages/coding-agent/src/cli.ts --mode rpc" : "packages/coding-agent/src/cli.ts"}\n`,
+			`Using Bun runtime with packages/coding-agent/src/cli.ts\n`,
 		);
 	}
 

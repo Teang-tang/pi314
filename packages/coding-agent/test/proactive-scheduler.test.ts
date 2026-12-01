@@ -109,6 +109,27 @@ describe("ProactiveScheduler", () => {
 		expect(fired).toEqual(["good"]);
 	});
 
+	it("tick 重入时不会在同一分钟重复触发", async () => {
+		let runs = 0;
+		let reentered = false;
+		const scheduler = new ProactiveScheduler({
+			cwd: dir,
+			loadJobs: () => [job()],
+			defaultChatId: () => "chat-1",
+			run: async () => {
+				runs++;
+				if (!reentered) {
+					reentered = true;
+					// 模拟 30 秒定时器与手动 tick 重叠。
+					await scheduler.tick(new Date(2026, 10, 30, 8, 0, 20));
+				}
+			},
+		});
+
+		await scheduler.tick(new Date(2026, 10, 30, 8, 0, 10));
+		expect(runs).toBe(1);
+	});
+
 	it("一次性任务到点触发，之后不再重复", async () => {
 		const fired: string[] = [];
 		const at = new Date(2026, 10, 30, 15, 0, 0);
