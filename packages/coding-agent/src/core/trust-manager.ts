@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import lockfile from "proper-lockfile";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME } from "../config.ts";
 import { atomicWriteFileSync } from "../utils/atomic-write.ts";
+import { withFileLockSync } from "../utils/file-lock.ts";
 import { canonicalizePath, pathsEqual, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 
@@ -113,7 +114,7 @@ function readTrustFile(path: string): TrustFile {
 	try {
 		parsed = JSON.parse(stripBom(readFileSync(path, "utf-8")));
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		throw new Error(`Failed to read trust store ${path}: ${message}`);
 	}
 
@@ -143,45 +144,8 @@ function writeTrustFile(path: string, data: TrustFile): void {
 	atomicWriteFileSync(path, `${JSON.stringify(sorted, null, 2)}\n`);
 }
 
-function acquireTrustLockSync(path: string): () => void {
-	const trustDir = dirname(path);
-	mkdirSync(trustDir, { recursive: true });
-	const maxAttempts = 10;
-	const delayMs = 20;
-	let lastError: unknown;
-
-	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		try {
-			return lockfile.lockSync(trustDir, { realpath: false, lockfilePath: `${path}.lock` });
-		} catch (error) {
-			const code =
-				typeof error === "object" && error !== null && "code" in error
-					? String((error as { code?: unknown }).code)
-					: undefined;
-			if (code !== "ELOCKED" || attempt === maxAttempts) {
-				throw error;
-			}
-			lastError = error;
-			const start = Date.now();
-			while (Date.now() - start < delayMs) {
-				// Sleep synchronously to avoid changing trust store callers to async.
-			}
-		}
-	}
-
-	if (lastError instanceof Error) {
-		throw lastError;
-	}
-	throw new Error("Failed to acquire trust store lock");
-}
-
 function withTrustFileLock<T>(path: string, fn: () => T): T {
-	const release = acquireTrustLockSync(path);
-	try {
-		return fn();
-	} finally {
-		release();
-	}
+	return withFileLockSync(path, fn);
 }
 
 /**

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Model, Usage } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../config.ts";
 import { readDailyUsage } from "../core/cost/usage-ledger.ts";
 import type { ModelRuntime } from "../core/model-runtime.ts";
@@ -117,7 +118,7 @@ async function runTask(task: EvalTask, runIndex: number, options: RunEvalOptions
 			clearTimeout(timeout);
 		}
 	} catch (caught) {
-		error = caught instanceof Error ? caught.message : String(caught);
+		error = errorMessage(caught);
 	}
 
 	const messages = session?.messages ?? [];
@@ -135,7 +136,7 @@ async function runTask(task: EvalTask, runIndex: number, options: RunEvalOptions
 		try {
 			judge = await task.judge(workspace);
 		} catch (caught) {
-			judge = { pass: false, reason: `判定脚本失败：${caught instanceof Error ? caught.message : String(caught)}` };
+			judge = { pass: false, reason: `判定脚本失败：${errorMessage(caught)}` };
 		}
 	}
 

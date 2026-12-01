@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage, BeforeToolCallContext, BeforeToolCallResult } from "@earendil-works/pi-agent-core";
-import { contentText, type ImageContent } from "@earendil-works/pi-ai";
+import { contentText, errorMessage, type ImageContent } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { ToolDefinition } from "../../core/extensions/types.ts";
@@ -159,7 +159,7 @@ export class FeishuAgentBridge {
 		const next = previous
 			.then(() => this.run(chatId, turn))
 			.catch((error: unknown) => {
-				const message = error instanceof Error ? error.message : String(error);
+				const message = errorMessage(error);
 				return this.sendText(chatId, `出错了：${message}`);
 			});
 		this.chains.set(chatId, next);
@@ -326,7 +326,7 @@ export class FeishuAgentBridge {
 				for (const image of images) described.push(await describeImage(this.config, image, task));
 				return described.map((description, index) => `[图片 ${index + 1}]\n${description}`).join("\n\n");
 			} catch (visionError) {
-				const reason = visionError instanceof Error ? visionError.message : String(visionError);
+				const reason = errorMessage(visionError);
 				console.error(`视觉模型失败，改用本地 OCR：${reason}`);
 			}
 		}
@@ -340,7 +340,7 @@ export class FeishuAgentBridge {
 			}
 			return transcribed.map((entry, index) => `[图片 ${index + 1} 文字]\n${entry}`).join("\n\n");
 		} catch (ocrError) {
-			const reason = ocrError instanceof Error ? ocrError.message : String(ocrError);
+			const reason = errorMessage(ocrError);
 			throw new Error(`图片处理失败：视觉模型不可用，本地 OCR 也失败（${reason}）`);
 		}
 	}

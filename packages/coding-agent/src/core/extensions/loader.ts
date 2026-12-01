@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Provider } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 import type { KeyId } from "@earendil-works/pi-tui";
 import type { createJiti } from "jiti";
@@ -543,7 +544,7 @@ function createExtensionAPI(
 						runtime.reportError({
 							extensionPath: extension.path,
 							event: `events:${channel}`,
-							error: error instanceof Error ? error.message : String(error),
+							error: errorMessage(error),
 							stack: error instanceof Error ? error.stack : undefined,
 						});
 					}
@@ -679,7 +680,7 @@ async function loadExtension(
 
 		return { extension, error: null };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { extension: null, error: `Failed to load extension: ${message}` };
 	}
 }

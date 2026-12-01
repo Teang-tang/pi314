@@ -1,4 +1,5 @@
 import type { AuthInteraction, AuthPrompt, AuthType, Provider } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { replaceControlCharacters } from "@earendil-works/pi-tui";
 import { APP_NAME, getAuthPath } from "../config.ts";
 import { CredentialSynchronizationError, type ModelRuntime } from "../core/model-runtime.ts";
@@ -7,7 +8,6 @@ import { RADIUS_PROVIDER_ID } from "../core/radius.ts";
 import { planRadiusMcpServer } from "../core/radius-mcp.ts";
 import { addMcpServerConfig } from "../extensions/mcp/config.ts";
 import { displayUrl, webUrl } from "../utils/web-url.ts";
-
 import type { LoginTerminal } from "./auth-terminal.ts";
 
 /** Dependencies of `runAuthLogin`, injected so tests can script the terminal. */
@@ -72,7 +72,7 @@ export async function runAuthLogin(args: string[], options: AuthLoginOptions): P
 			{ getDeviceId: options.getDeviceId },
 		);
 	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		if (error instanceof CredentialSynchronizationError) {
 			terminal.error(`Logged in to ${provider.name}, but local model state could not be synchronized: ${message}`);
 		} else if (signal.aborted || message === "Login cancelled") {
@@ -252,9 +252,7 @@ async function refreshProviderCatalog(
 			cancelled();
 			return;
 		}
-		terminal.write(
-			`The ${provider.name} model catalog could not be refreshed: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		terminal.write(`The ${provider.name} model catalog could not be refreshed: ${errorMessage(error)}`);
 	}
 }
 
@@ -272,6 +270,6 @@ function configureRadiusMcpServer(provider: Provider, options: AuthLoginOptions)
 			`${replaced ? "Updated" : "Added"} MCP server "${plan.name}" in ${plan.mcpPath} to use the ${provider.name} login.`,
 		);
 	} catch (error: unknown) {
-		terminal.error(`Could not update ${plan.mcpPath}: ${error instanceof Error ? error.message : String(error)}`);
+		terminal.error(`Could not update ${plan.mcpPath}: ${errorMessage(error)}`);
 	}
 }

@@ -1,4 +1,4 @@
-import { contentText, type Message, type Model, type Usage } from "@earendil-works/pi-ai";
+import { addUsage, contentText, emptyUsage, type Message, type Model, type Usage } from "@earendil-works/pi-ai";
 import { Agent } from "./agent.ts";
 import type {
 	AfterToolCallContext,
@@ -60,28 +60,6 @@ export interface SubagentOptions {
 	 */
 	summarize?: (result: Omit<SubagentResult, "summary">) => string;
 	signal?: AbortSignal;
-}
-
-const EMPTY_USAGE: Usage = {
-	input: 0,
-	output: 0,
-	cacheRead: 0,
-	cacheWrite: 0,
-	totalTokens: 0,
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-};
-
-function addUsage(total: Usage, usage: Usage): void {
-	total.input += usage.input;
-	total.output += usage.output;
-	total.cacheRead += usage.cacheRead;
-	total.cacheWrite += usage.cacheWrite;
-	total.totalTokens += usage.totalTokens;
-	total.cost.input += usage.cost.input;
-	total.cost.output += usage.cost.output;
-	total.cost.cacheRead += usage.cost.cacheRead;
-	total.cost.cacheWrite += usage.cost.cacheWrite;
-	total.cost.total += usage.cost.total;
 }
 
 /**
@@ -175,7 +153,7 @@ function buildResult(
 	},
 ): SubagentResult {
 	const messages = subagent.state.messages;
-	const usage: Usage = structuredClone(EMPTY_USAGE);
+	const usage: Usage = emptyUsage();
 	let stopReason = "idle";
 	for (const message of messages) {
 		if (message.role !== "assistant") continue;

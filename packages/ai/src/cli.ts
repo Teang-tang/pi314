@@ -5,6 +5,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { AuthPrompt, OAuthCredential, Provider } from "./index.ts";
 import { builtinProviders } from "./providers/all.ts";
+import { errorMessage } from "./utils/error.ts";
 
 const AUTH_FILE = "auth.json";
 const PROVIDERS = builtinProviders().filter(
@@ -122,6 +123,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-	console.error("Error:", error instanceof Error ? error.message : String(error));
+	console.error("Error:", errorMessage(error));
 	process.exit(1);
 });

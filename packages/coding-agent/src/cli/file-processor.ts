@@ -4,6 +4,7 @@
 
 import { access, readFile, stat } from "node:fs/promises";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import chalk from "chalk";
 import { resolve } from "path";
 import { resolveReadPath } from "../core/tools/path-utils.ts";
@@ -77,7 +78,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 				const content = stripBom(await readFile(absolutePath, "utf-8"));
 				text += `<file name="${absolutePath}">\n${content}\n</file>\n`;
 			} catch (error: unknown) {
-				const message = error instanceof Error ? error.message : String(error);
+				const message = errorMessage(error);
 				console.error(chalk.red(`Error: Could not read file ${absolutePath}: ${message}`));
 				process.exit(1);
 			}

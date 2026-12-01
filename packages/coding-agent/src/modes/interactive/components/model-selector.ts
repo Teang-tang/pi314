@@ -1,4 +1,4 @@
-import { type Model, modelsAreEqual } from "@earendil-works/pi-ai";
+import { errorMessage, type Model, modelsAreEqual } from "@earendil-works/pi-ai";
 import {
 	Container,
 	type Focusable,
@@ -219,7 +219,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			this.refreshStatusMessage = "";
 			this.errorMessage = timedOut
 				? "Model refresh timed out; showing cached models."
-				: `Could not refresh model catalogs: ${error instanceof Error ? error.message : String(error)}`;
+				: `Could not refresh model catalogs: ${errorMessage(error)}`;
 			this.updateList();
 			this.tui.requestRender();
 		} finally {

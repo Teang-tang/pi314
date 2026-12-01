@@ -8,6 +8,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { parseFrontmatter } from "../../utils/frontmatter.ts";
 
@@ -124,7 +125,7 @@ export function loadAgentProfiles(cwd = process.cwd()): { profiles: AgentProfile
 		try {
 			entries = readdirSync(dir).filter((name) => name.endsWith(".md"));
 		} catch (error) {
-			diagnostics.push(`${dir}: 无法读取：${error instanceof Error ? error.message : String(error)}`);
+			diagnostics.push(`${dir}: 无法读取：${errorMessage(error)}`);
 		}
 		for (const name of entries) {
 			const filePath = join(dir, name);
@@ -133,7 +134,7 @@ export function loadAgentProfiles(cwd = process.cwd()): { profiles: AgentProfile
 				diagnostics.push(...parsed.diagnostics);
 				if (parsed.profile) byName.set(parsed.profile.name, parsed.profile);
 			} catch (error) {
-				diagnostics.push(`${filePath}: 读取失败：${error instanceof Error ? error.message : String(error)}`);
+				diagnostics.push(`${filePath}: 读取失败：${errorMessage(error)}`);
 			}
 		}
 	}

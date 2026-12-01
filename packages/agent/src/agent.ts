@@ -1,6 +1,7 @@
 import {
 	type ClientIdentity,
 	createInitialSystemMessage,
+	errorMessage,
 	getCurrentSystemMessage,
 	getCurrentSystemPrompt,
 	type ImageContent,
@@ -553,7 +554,7 @@ export class Agent {
 			model: this._state.model.id,
 			usage: EMPTY_USAGE,
 			stopReason: aborted ? "aborted" : "error",
-			errorMessage: error instanceof Error ? error.message : String(error),
+			errorMessage: errorMessage(error),
 			timestamp: Date.now(),
 		} satisfies AgentMessage;
 		await this.processEvents({ type: "message_start", message: failureMessage });

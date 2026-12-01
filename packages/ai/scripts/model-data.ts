@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { errorMessage } from "../src/utils/error.ts";
 
 export const MODEL_DATA_SCHEMA_VERSION = 6;
 export const MODEL_DATA_MANIFEST_FILE = ".manifest.json";
@@ -52,7 +53,7 @@ function readJsonObject(path: string, description: string, errors: string[]): Re
 	try {
 		parsed = JSON.parse(readFileSync(path, "utf8"));
 	} catch (error) {
-		errors.push(`${description} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+		errors.push(`${description} is not valid JSON: ${errorMessage(error)}`);
 		return undefined;
 	}
 	if (!isRecord(parsed)) {

@@ -27,6 +27,7 @@
  */
 
 import { join, resolve } from "node:path";
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 import { createMcpToolName, mcpNamespace, mcpServerSummary } from "@earendil-works/pi-mcp";
 import type { SelectItem } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
@@ -122,7 +123,7 @@ const EXPOSURE_DESCRIPTIONS: Record<Exclude<McpExposure, "hidden">, string> = {
 };
 
 function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+	return describeError(error);
 }
 
 function firstLine(text: string): string {

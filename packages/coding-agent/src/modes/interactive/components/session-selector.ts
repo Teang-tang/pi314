@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { unlink } from "node:fs/promises";
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 import {
 	type Component,
 	Container,
@@ -701,7 +702,7 @@ async function deleteSessionFile(
 		await unlink(sessionPath);
 		return { ok: true, method: "unlink" };
 	} catch (err) {
-		const unlinkError = err instanceof Error ? err.message : String(err);
+		const unlinkError = describeError(err);
 		const trashErrorHint = getTrashErrorHint();
 		const error = trashErrorHint ? `${unlinkError} (${trashErrorHint})` : unlinkError;
 		return { ok: false, method: "unlink", error };
@@ -1022,7 +1023,7 @@ export class SessionSelectorComponent extends Container implements Focusable {
 			}
 			if (scope !== this.scope) return;
 
-			const message = err instanceof Error ? err.message : String(err);
+			const message = describeError(err);
 			this.header.setLoading(false);
 			this.header.setStatusMessage({ type: "error", message: `Failed to load sessions: ${message}` }, 4000);
 			this.sessionList.setSessions([], showCwd);

@@ -1,6 +1,7 @@
 import { constants } from "fs";
 import { access as fsAccess, readFile as fsReadFile, writeFile as fsWriteFile } from "fs/promises";
 import { type Static, Type } from "typebox";
+import { throwIfAborted } from "../../utils/abort.ts";
 import { splitBom } from "../../utils/text.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
 import {
@@ -160,27 +161,23 @@ export function createEditToolDefinition(
 				// mutation queue while an in-flight filesystem operation may still finish.
 				// Checking signal.aborted after each await observes the same aborts while
 				// keeping the queue locked until the current operation has settled.
-				const throwIfAborted = (): void => {
-					if (signal?.aborted) throw new Error("Operation aborted");
-				};
-
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				// Check if file exists.
 				try {
 					await ops.access(absolutePath);
 				} catch (error: unknown) {
-					throwIfAborted();
+					throwIfAborted(signal);
 					const errorMessage =
 						error instanceof Error && "code" in error ? `Error code: ${error.code}` : String(error);
 					throw new Error(`Could not edit file: ${path}. ${errorMessage}.`);
 				}
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				// Read the file.
 				const buffer = await ops.readFile(absolutePath);
 				const rawContent = buffer.toString("utf-8");
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				// Strip BOM before matching. The model will not include an invisible BOM in oldText.
 				const { bom, text: content } = splitBom(rawContent);
@@ -192,14 +189,14 @@ export function createEditToolDefinition(
 				);
 				// Diff before writing, so diff computation cannot fail after the write.
 				const editDiff = generateEditDiff(path, baseContent, newContent, replacements);
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				// Splice into the original text, so untouched lines keep their line endings. Without any CR
 				// the original is the normalized text, and the normalized result is already final.
 				const finalContent =
 					bom + (content === normalizedContent ? newContent : applyReplacementsToOriginal(content, replacements));
 				await ops.writeFile(absolutePath, finalContent);
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				return {
 					content: [

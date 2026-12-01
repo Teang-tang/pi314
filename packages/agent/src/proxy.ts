@@ -8,6 +8,7 @@ import {
 	type AssistantMessageEvent,
 	type AssistantMessageEventStream,
 	createAssistantMessageEventStream,
+	errorMessage as describeError,
 	type Model,
 	type SimpleStreamOptions,
 	type StopReason,
@@ -234,7 +235,7 @@ export function streamProxy(
 
 			stream.end();
 		} catch (error) {
-			const errorMessage = error instanceof Error ? error.message : String(error);
+			const errorMessage = describeError(error);
 			const reason = options.signal?.aborted ? "aborted" : "error";
 			partial.stopReason = reason;
 			partial.errorMessage = errorMessage;

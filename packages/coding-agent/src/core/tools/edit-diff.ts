@@ -2,6 +2,7 @@
  * Shared diff computation utilities for the edit and similar tools.
  */
 
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 import * as Diff from "diff";
 import { constants } from "fs";
 import { access, readFile } from "fs/promises";
@@ -727,7 +728,7 @@ export async function computeEditsDiff(
 		const { diff, firstChangedLine } = generateEditDiff(path, baseContent, newContent, replacements);
 		return { diff, firstChangedLine };
 	} catch (err) {
-		return { error: err instanceof Error ? err.message : String(err) };
+		return { error: describeError(err) };
 	}
 }
 

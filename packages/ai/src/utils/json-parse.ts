@@ -1,5 +1,6 @@
 import { parse as partialParse } from "partial-json";
 import type { ToolCall } from "../types.ts";
+import { errorMessage } from "./error.ts";
 
 const VALID_JSON_ESCAPES = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
 
@@ -114,7 +115,7 @@ export function parseToolCallArguments(json: string | undefined): Pick<ToolCall,
 	} catch (error) {
 		return {
 			arguments: {},
-			argumentsError: `${error instanceof Error ? error.message : String(error)}\n\nReceived arguments:\n${json}`,
+			argumentsError: `${errorMessage(error)}\n\nReceived arguments:\n${json}`,
 		};
 	}
 }

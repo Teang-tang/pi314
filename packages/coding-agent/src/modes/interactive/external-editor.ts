@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { stripBom } from "../../utils/text.ts";
 
 export interface ExternalEditorOptions {
@@ -54,7 +55,7 @@ export async function editInExternalEditor(options: ExternalEditorOptions): Prom
 		// unwritable temp dir lands here.
 		return {
 			status: "failed",
-			message: `External editor failed: ${error instanceof Error ? error.message : String(error)}; prompt unchanged`,
+			message: `External editor failed: ${errorMessage(error)}; prompt unchanged`,
 		};
 	} finally {
 		try {

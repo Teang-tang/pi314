@@ -4,6 +4,7 @@
  */
 
 import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import lockfile from "proper-lockfile";
@@ -11,6 +12,7 @@ import { setTimeout as sleep } from "timers/promises";
 import { getAgentDir } from "../config.ts";
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { atomicWriteFileSync } from "../utils/atomic-write.ts";
+import { acquireFileLockSync } from "../utils/file-lock.ts";
 import { getFileRevision, normalizePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import { clearConfigValueCacheEntry, isCommandConfigValue, resolveConfigValue } from "./resolve-config-value.ts";
@@ -80,20 +82,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	}
 
 	private acquireLockSyncWithRetry(path: string): () => void {
-		const maxAttempts = 10;
-		const delayMs = 20;
-		for (let attempt = 1; ; attempt++) {
-			try {
-				// Lock the resolved file so symlinked aliases of auth.json share one lock (#11655).
-				return lockfile.lockSync(path);
-			} catch (error) {
-				if (!getRetryableLockErrorCode(error) || attempt === maxAttempts) throw error;
-				const start = Date.now();
-				while (Date.now() - start < delayMs) {
-					// Sleep synchronously to avoid changing callers to async.
-				}
-			}
-		}
+		// Lock the resolved file so symlinked aliases of auth.json share one lock (#11655).
+		return acquireFileLockSync(path);
 	}
 
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T {
@@ -222,7 +212,7 @@ export class ReadOnlyAuthStorage implements CredentialStore {
 				this.data = {};
 				return this.data;
 			}
-			throw new Error(`Failed to read auth.json: ${error instanceof Error ? error.message : String(error)}`);
+			throw new Error(`Failed to read auth.json: ${errorMessage(error)}`);
 		}
 
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {

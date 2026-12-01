@@ -25,6 +25,7 @@ import {
 	type DeferredCancelOptions,
 	type DeferredFetchOptions,
 	type DeferredHandle,
+	errorMessage,
 	getOpenCodeSessionHeaders,
 	type ImageApi,
 	type ImageModel,
@@ -307,7 +308,7 @@ export class ModelRuntime implements Models {
 			this.compositionErrors.delete(providerId);
 			return provider;
 		} catch (error) {
-			this.compositionErrors.set(providerId, error instanceof Error ? error.message : String(error));
+			this.compositionErrors.set(providerId, errorMessage(error));
 			return base;
 		}
 	}
@@ -368,7 +369,7 @@ export class ModelRuntime implements Models {
 		const effectiveSignal = operationSignal(signal);
 		return this.runAvailabilityRefresh(seq, errorSeq, effectiveSignal).catch((error) => {
 			if (errorSeq === this.availabilityErrorSeq && !effectiveSignal.aborted) {
-				this.availabilityError = error instanceof Error ? error.message : String(error);
+				this.availabilityError = errorMessage(error);
 			}
 			throw error;
 		});
@@ -421,7 +422,7 @@ export class ModelRuntime implements Models {
 				errorSeq === this.availabilityErrorSeq &&
 				!signal.aborted
 			) {
-				this.availabilityError = error instanceof Error ? error.message : String(error);
+				this.availabilityError = errorMessage(error);
 			}
 			throw error;
 		}
@@ -484,7 +485,7 @@ export class ModelRuntime implements Models {
 				return available;
 			} catch (error) {
 				if (errorSeq === this.availabilityErrorSeq && !options?.signal?.aborted) {
-					this.availabilityError = error instanceof Error ? error.message : String(error);
+					this.availabilityError = errorMessage(error);
 				}
 				throw error;
 			}

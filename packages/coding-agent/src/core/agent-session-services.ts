@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../config.ts";
 import { resolvePath } from "../utils/paths.ts";
 import type { SessionStartEvent, ToolDefinition } from "./extensions/index.ts";
@@ -159,7 +160,7 @@ export async function createAgentSessionServices(
 		try {
 			modelRuntime.registerProvider(name, config);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			diagnostics.push({
 				type: "error",
 				message: `Extension "${extensionPath}" error: ${message}`,
@@ -171,7 +172,7 @@ export async function createAgentSessionServices(
 		try {
 			modelRuntime.registerNativeProvider(provider);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			diagnostics.push({
 				type: "error",
 				message: `Extension "${extensionPath}" error: ${message}`,
@@ -183,7 +184,7 @@ export async function createAgentSessionServices(
 		try {
 			modelRuntime.registerVirtualModel(definition);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			diagnostics.push({
 				type: "error",
 				message: `Extension "${extensionPath}" error: ${message}`,

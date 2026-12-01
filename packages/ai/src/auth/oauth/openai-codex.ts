@@ -13,6 +13,7 @@ if (typeof process !== "undefined" && (process.versions?.node || process.version
 	});
 }
 
+import { errorMessage } from "../../utils/error.ts";
 import { getProviderEnvValue } from "../../utils/provider-env.ts";
 import type { LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction } from "../types.ts";
 import { startOAuthCallbackServer, waitForCallbackOrManualInput } from "./callback-server.ts";
@@ -178,7 +179,7 @@ async function refreshAccessToken(refreshToken: string, signal: AbortSignal): Pr
 			signal,
 		});
 	} catch (error) {
-		throw new Error(`OpenAI Codex token refresh error: ${error instanceof Error ? error.message : String(error)}`);
+		throw new Error(`OpenAI Codex token refresh error: ${errorMessage(error)}`);
 	}
 
 	return readTokenResponse(response, "refresh");

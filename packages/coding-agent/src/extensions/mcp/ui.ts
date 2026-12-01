@@ -3,6 +3,7 @@
  * the sign-in screen that accepts a pasted redirect URL.
  */
 
+import { errorMessage } from "@earendil-works/pi-ai";
 import {
 	type Component,
 	Container,
@@ -259,7 +260,7 @@ export async function showMcpManager(
 		void manage(view).then(
 			() => done(),
 			(error: unknown) => {
-				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+				ctx.ui.notify(errorMessage(error), "error");
 				done();
 			},
 		);

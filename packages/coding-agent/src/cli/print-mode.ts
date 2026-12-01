@@ -6,7 +6,7 @@
  * --api-key/--system-prompt/--tools/--models` 以及项目信任参数都会生效。
  */
 
-import { contentText } from "@earendil-works/pi-ai";
+import { contentText, errorMessage } from "@earendil-works/pi-ai";
 import chalk from "chalk";
 import { getAgentDir } from "../config.ts";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
@@ -90,7 +90,7 @@ export async function runPrintMode(args: Args, cwd = process.cwd()): Promise<num
 	try {
 		await session.prompt(prompt, { expandPromptTemplates: true });
 	} catch (error) {
-		console.error(error instanceof Error ? error.message : String(error));
+		console.error(errorMessage(error));
 		await dispose();
 		return 1;
 	}

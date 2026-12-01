@@ -11,6 +11,7 @@
  */
 
 import type { ImageContent, JsonValue, TextContent } from "@earendil-works/pi-ai";
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 import {
 	type ContentBlock,
 	type ListResourcesResult,
@@ -174,7 +175,7 @@ function stringArgument(params: unknown, key: string): string | undefined {
 }
 
 function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+	return describeError(error);
 }
 
 async function jsonResult(

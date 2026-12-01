@@ -11,6 +11,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { type FileEntry, parseSessionEntries, type SessionEntry } from "../core/session-manager.ts";
 
 export interface ReplayFinding {
@@ -69,7 +70,7 @@ export function validateSessionFile(file: string): ReplayFinding {
 	try {
 		entries = parseSessionEntries(readFileSync(file, "utf-8"));
 	} catch (error) {
-		return { ok: false, errors: [`读取失败：${error instanceof Error ? error.message : String(error)}`] };
+		return { ok: false, errors: [`读取失败：${errorMessage(error)}`] };
 	}
 	if (entries.length === 0) return { ok: false, errors: ["会话文件为空"] };
 

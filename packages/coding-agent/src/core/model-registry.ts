@@ -25,6 +25,7 @@ import type {
 	Provider,
 	ProviderHeaders,
 } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "./model-runtime.ts";
 import type { AuthStatus, ProviderConfigInput } from "./provider-composer.ts";
 import type { VirtualModelDefinition } from "./virtual-models.ts";
@@ -105,8 +106,7 @@ export class ModelRegistry {
 			};
 		} catch (error) {
 			const cause = error instanceof Error ? error.cause : undefined;
-			const message =
-				cause instanceof Error ? cause.message : error instanceof Error ? error.message : String(error);
+			const message = cause instanceof Error ? cause.message : errorMessage(error);
 			return {
 				ok: false,
 				error:

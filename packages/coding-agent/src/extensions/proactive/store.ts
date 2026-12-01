@@ -7,7 +7,7 @@
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { uuidv7 } from "@earendil-works/pi-ai";
+import { errorMessage, uuidv7 } from "@earendil-works/pi-ai";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
 import { withFileLockSync } from "../../utils/file-lock.ts";
@@ -78,7 +78,7 @@ export function readJobs(cwd = process.cwd()): ProactiveJob[] {
 	try {
 		parsed = JSON.parse(readFileSync(file, "utf-8"));
 	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
+		const reason = errorMessage(error);
 		throw new Error(`${file} 不是合法 JSON：${reason}`);
 	}
 	const jobs = (parsed as Partial<ProactiveFile> | null)?.jobs;

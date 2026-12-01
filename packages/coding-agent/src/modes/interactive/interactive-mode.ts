@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 import {
 	type AssistantMessage,
 	type ImageContent,
@@ -312,7 +313,7 @@ function isDeadTerminalError(error: unknown): boolean {
 	return code !== undefined && DEAD_TERMINAL_ERROR_CODES.has(code);
 }
 
-export function formatCrashExtensionHint(extensionMatches: readonly string[] | undefined): string | undefined {
+function formatCrashExtensionHint(extensionMatches: readonly string[] | undefined): string | undefined {
 	const matches = Array.isArray(extensionMatches)
 		? extensionMatches.filter((match): match is string => typeof match === "string" && match.length > 0)
 		: [];
@@ -2295,7 +2296,7 @@ export class InteractiveMode {
 	}
 
 	private async handleFatalRuntimeError(prefix: string, error: unknown): Promise<never> {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = describeError(error);
 		this.showError(`${prefix}: ${message}`);
 		const extensionHint = this.getCrashExtensionHint(error);
 		if (extensionHint) {
@@ -2478,7 +2479,7 @@ export class InteractiveMode {
 				if (matchesKey(data, shortcutStr as KeyId)) {
 					// Run handler async, don't block input
 					Promise.resolve(shortcut.handler(createContext())).catch((err) => {
-						this.showError(`Shortcut handler error: ${err instanceof Error ? err.message : String(err)}`);
+						this.showError(`Shortcut handler error: ${describeError(err)}`);
 					});
 					return true;
 				}
@@ -3371,7 +3372,7 @@ export class InteractiveMode {
 				this.ui.requestRender();
 			}
 		} catch (error) {
-			this.showError(`Failed to paste from clipboard: ${error instanceof Error ? error.message : String(error)}`);
+			this.showError(`Failed to paste from clipboard: ${describeError(error)}`);
 		}
 	}
 
@@ -4775,7 +4776,7 @@ export class InteractiveMode {
 				void this.maybeWarnAboutAnthropicSubscriptionAuth(result.model);
 			}
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
+			this.showError(describeError(error));
 		}
 	}
 
@@ -5021,9 +5022,7 @@ export class InteractiveMode {
 			this.compactionQueuedMessages = queuedMessages;
 			this.updatePendingMessagesDisplay();
 			this.showError(
-				`Failed to send queued message${queuedMessages.length > 1 ? "s" : ""}: ${
-					error instanceof Error ? error.message : String(error)
-				}`,
+				`Failed to send queued message${queuedMessages.length > 1 ? "s" : ""}: ${describeError(error)}`,
 			);
 		};
 
@@ -5399,7 +5398,7 @@ export class InteractiveMode {
 			this.updateEditorBorderColor();
 			this.showStatus(persist ? `Default thinking level: ${level}` : `Thinking level: ${level}`);
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
+			this.showError(describeError(error));
 		}
 	}
 
@@ -5439,7 +5438,7 @@ export class InteractiveMode {
 				this.showStatus(`Model: ${model.id}`);
 				void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
 			} catch (error) {
-				this.showError(error instanceof Error ? error.message : String(error));
+				this.showError(describeError(error));
 			}
 			return;
 		}
@@ -5473,7 +5472,7 @@ export class InteractiveMode {
 			this.showWarning(
 				timedOut
 					? "Model refresh timed out; searching cached models."
-					: `Could not refresh model catalogs: ${error instanceof Error ? error.message : String(error)}`,
+					: `Could not refresh model catalogs: ${describeError(error)}`,
 			);
 		} finally {
 			clearTimeout(timeout);
@@ -5540,9 +5539,7 @@ export class InteractiveMode {
 			this.autoTrustOnReloadCwd = undefined;
 			return true;
 		} catch (error) {
-			this.showWarning(
-				`Could not save project trust after reload: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			this.showWarning(`Could not save project trust after reload: ${describeError(error)}`);
 			return false;
 		}
 	}
@@ -5585,7 +5582,7 @@ export class InteractiveMode {
 					void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
 				} catch (error) {
 					done();
-					this.showError(error instanceof Error ? error.message : String(error));
+					this.showError(describeError(error));
 				}
 			};
 			const defaultProvider = this.settingsManager.getDefaultProvider();
@@ -5712,7 +5709,7 @@ export class InteractiveMode {
 					selector.setRefreshStatus(
 						timedOut
 							? "Model refresh timed out; showing cached models."
-							: `Could not refresh model catalogs: ${error instanceof Error ? error.message : String(error)}`,
+							: `Could not refresh model catalogs: ${describeError(error)}`,
 						"warning",
 					);
 					this.ui.requestRender();
@@ -5755,7 +5752,7 @@ export class InteractiveMode {
 						this.editor.setText(result.selectedText ?? "");
 						this.showStatus("Forked to new session");
 					} catch (error: unknown) {
-						this.showError(error instanceof Error ? error.message : String(error));
+						this.showError(describeError(error));
 					}
 				},
 				() => {
@@ -5785,7 +5782,7 @@ export class InteractiveMode {
 			this.editor.setText("");
 			this.showStatus("Cloned to new session");
 		} catch (error: unknown) {
-			this.showError(error instanceof Error ? error.message : String(error));
+			this.showError(describeError(error));
 		}
 	}
 
@@ -5903,7 +5900,7 @@ export class InteractiveMode {
 						this.showStatus("Navigated to selected point");
 						void this.flushCompactionQueue({ willRetry: false });
 					} catch (error) {
-						this.showError(error instanceof Error ? error.message : String(error));
+						this.showError(describeError(error));
 					} finally {
 						if (showingSummaryIndicator) {
 							this.clearStatusIndicator("branchSummary");
@@ -5931,7 +5928,7 @@ export class InteractiveMode {
 					await copyToClipboard(text);
 					this.showStatus("Copied selected message to clipboard");
 				} catch (error) {
-					this.showError(error instanceof Error ? error.message : String(error));
+					this.showError(describeError(error));
 				}
 			};
 			return { component: selector, focus: selector };
@@ -6258,7 +6255,7 @@ export class InteractiveMode {
 		try {
 			providerOptions = await this.getLogoutProviderOptions();
 		} catch (error) {
-			this.showError(`Could not read stored credentials: ${error instanceof Error ? error.message : String(error)}`);
+			this.showError(`Could not read stored credentials: ${describeError(error)}`);
 			return;
 		}
 		if (providerOptions.length === 0) {
@@ -6291,7 +6288,7 @@ export class InteractiveMode {
 								: `Removed stored API key for ${providerOption.name}. Environment variables and models.json config are unchanged.`;
 						this.showStatus(message);
 					} catch (error: unknown) {
-						const message = error instanceof Error ? error.message : String(error);
+						const message = describeError(error);
 						this.showError(
 							error instanceof CredentialSynchronizationError
 								? `Credentials removed for ${providerOption.name}, but local model state could not be synchronized: ${message}`
@@ -6352,7 +6349,7 @@ export class InteractiveMode {
 							await this.session.setModel(selectedModel, { persist: true });
 						} catch (error: unknown) {
 							selectedModel = undefined;
-							const errorMessage = error instanceof Error ? error.message : String(error);
+							const errorMessage = describeError(error);
 							selectionError = `${actionLabel}, but selecting its default model failed: ${errorMessage}. Use /model to select a model.`;
 						}
 					}
@@ -6399,9 +6396,7 @@ export class InteractiveMode {
 				this.ui.requestRender();
 			})
 			.catch((error: unknown) => {
-				this.showWarning(
-					`${actionLabel}, but its model catalog could not be refreshed: ${error instanceof Error ? error.message : String(error)}`,
-				);
+				this.showWarning(`${actionLabel}, but its model catalog could not be refreshed: ${describeError(error)}`);
 			})
 			.finally(() => clearTimeout(timeout));
 	}
@@ -6474,7 +6469,7 @@ export class InteractiveMode {
 			await this.completeProviderAuthentication(providerId, providerName, "api_key", previousModel);
 		} catch (error: unknown) {
 			restoreEditor();
-			const errorMsg = error instanceof Error ? error.message : String(error);
+			const errorMsg = describeError(error);
 			if (error instanceof CredentialSynchronizationError) {
 				this.showError(
 					`Saved API key for ${providerName}, but local model state could not be synchronized: ${errorMsg}`,
@@ -6604,7 +6599,7 @@ export class InteractiveMode {
 			if (providerId === RADIUS_PROVIDER_ID) this.offerRadiusMcpServer(providerId, providerName);
 		} catch (error: unknown) {
 			restoreEditor();
-			const errorMsg = error instanceof Error ? error.message : String(error);
+			const errorMsg = describeError(error);
 			if (error instanceof CredentialSynchronizationError) {
 				this.showError(
 					`Logged in to ${providerName}, but local model state could not be synchronized: ${errorMsg}`,
@@ -6636,9 +6631,7 @@ export class InteractiveMode {
 					try {
 						addMcpServerConfig(mcpPath, name, config);
 					} catch (error: unknown) {
-						this.showError(
-							`Could not update ${mcpPath}: ${error instanceof Error ? error.message : String(error)}`,
-						);
+						this.showError(`Could not update ${mcpPath}: ${describeError(error)}`);
 						return;
 					}
 					// The MCP extension reads mcp.json when the session starts.
@@ -6743,7 +6736,7 @@ export class InteractiveMode {
 			if (!reloadBoxDismissed) {
 				dismissReloadBox(previousEditor as Component);
 			}
-			this.showError(`Reload failed: ${error instanceof Error ? error.message : String(error)}`);
+			this.showError(`Reload failed: ${describeError(error)}`);
 		}
 	}
 
@@ -6894,7 +6887,7 @@ export class InteractiveMode {
 				this.showStatus("Copied last agent message to clipboard");
 			}
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
+			this.showError(describeError(error));
 		}
 	}
 

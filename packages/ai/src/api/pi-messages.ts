@@ -25,10 +25,12 @@ import type {
 	TranscriptContext,
 } from "../types.ts";
 import { appendAssistantMessageDiagnostic, createAssistantMessageDiagnostic } from "../utils/diagnostics.ts";
+import { errorMessage } from "../utils/error.ts";
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { getIdentityHeaders } from "../utils/identity.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
+import { sseFrameData } from "../utils/sse.ts";
 import { ToolCallArgumentsStream } from "../utils/streaming-json.ts";
 import { ownedSlice } from "../utils/text.ts";
 
@@ -329,13 +331,8 @@ async function* readPiMessagesEvents(stream: ReadableStream<Uint8Array>): AsyncG
 }
 
 function parsePiMessagesEvent(raw: string): PiMessagesEvent | undefined {
-	const data = raw
-		.split("\n")
-		.find((line) => line.startsWith("data:"))
-		?.slice(5)
-		.trim();
-
-	return data && data !== "[DONE]" ? (JSON.parse(data) as PiMessagesEvent) : undefined;
+	const data = sseFrameData(raw);
+	return data ? (JSON.parse(data) as PiMessagesEvent) : undefined;
 }
 
 function createErrorEvent(model: Model<"pi-messages">, error: unknown, aborted: boolean): AssistantMessageEvent {
@@ -348,7 +345,7 @@ function createErrorEvent(model: Model<"pi-messages">, error: unknown, aborted: 
 		model: model.id,
 		usage: createEmptyUsage(),
 		stopReason: reason,
-		errorMessage: error instanceof Error ? error.message : String(error),
+		errorMessage: errorMessage(error),
 		timestamp: Date.now(),
 	};
 

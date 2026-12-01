@@ -7,6 +7,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "../core/model-runtime.ts";
 import { startServer } from "../server/server.ts";
 import { listAvailableModels, resolveModelSpec } from "./model-spec.ts";
@@ -82,6 +83,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-	console.error(error instanceof Error ? error.message : String(error));
+	console.error(errorMessage(error));
 	process.exitCode = 1;
 });

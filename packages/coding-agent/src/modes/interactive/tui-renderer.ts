@@ -1,3 +1,4 @@
+import { errorMessage } from "@earendil-works/pi-ai";
 import type { Terminal, WheelScrollLines } from "@earendil-works/pi-tui";
 import { ProcessTerminal, type TUI, TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
 import { copyToClipboard } from "../../utils/clipboard.ts";
@@ -41,7 +42,7 @@ export function createInteractiveTui(options: InteractiveTuiOptions): TuiMainScr
 					await copyToClipboard(text);
 					return true;
 				} catch (error) {
-					return error instanceof Error ? error.message : String(error);
+					return errorMessage(error);
 				}
 			},
 		});

@@ -32,7 +32,13 @@ import {
 	type StreamFn,
 	type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
-import { contentText, getCurrentSystemMessage, getCurrentTools, retryDelayMs } from "@earendil-works/pi-ai";
+import {
+	contentText,
+	errorMessage as describeError,
+	getCurrentSystemMessage,
+	getCurrentTools,
+	retryDelayMs,
+} from "@earendil-works/pi-ai";
 import type {
 	AssistantMessage,
 	AuthResult,
@@ -1724,7 +1730,7 @@ export class AgentSession {
 					this._extensionRunner.emitError({
 						extensionPath: sourceInfo.path,
 						event: "prepare_loadout",
-						error: error instanceof Error ? error.message : String(error),
+						error: describeError(error),
 						stack: error instanceof Error ? error.stack : undefined,
 					});
 				}
@@ -2336,7 +2342,7 @@ export class AgentSession {
 			this._extensionRunner.emitError({
 				extensionPath: `command:${commandName}`,
 				event: "command",
-				error: err instanceof Error ? err.message : String(err),
+				error: describeError(err),
 			});
 			return true;
 		}
@@ -2367,7 +2373,7 @@ export class AgentSession {
 			this._extensionRunner.emitError({
 				extensionPath: skill.filePath,
 				event: "skill_expansion",
-				error: err instanceof Error ? err.message : String(err),
+				error: describeError(err),
 			});
 			return text; // Return original on error
 		}
@@ -3100,7 +3106,7 @@ export class AgentSession {
 			});
 			return compactionResult;
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = describeError(error);
 			const aborted = this._compactionAbortController.signal.aborted || cancelledByExtension;
 			const errorMessage = aborted ? undefined : `Compaction failed: ${message}`;
 			this._clearManualCompactionState();
@@ -3604,7 +3610,7 @@ export class AgentSession {
 						runner.emitError({
 							extensionPath: "<runtime>",
 							event: "send_message",
-							error: err instanceof Error ? err.message : String(err),
+							error: describeError(err),
 						});
 					});
 				},
@@ -3613,7 +3619,7 @@ export class AgentSession {
 						runner.emitError({
 							extensionPath: "<runtime>",
 							event: "send_user_message",
-							error: err instanceof Error ? err.message : String(err),
+							error: describeError(err),
 						});
 					});
 				},

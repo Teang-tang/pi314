@@ -1,6 +1,7 @@
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "fs/promises";
 import { dirname } from "path";
 import { type Static, Type } from "typebox";
+import { throwIfAborted } from "../../utils/abort.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
 import { withFileMutationQueue } from "./file-mutation-queue.ts";
 import { resolveToCwd } from "./path-utils.ts";
@@ -68,18 +69,14 @@ export function createWriteToolDefinition(
 				// mutation queue while an in-flight filesystem operation may still finish.
 				// Checking signal.aborted after each await observes the same aborts while
 				// keeping the queue locked until the current operation has settled.
-				const throwIfAborted = (): void => {
-					if (signal?.aborted) throw new Error("Operation aborted");
-				};
-
-				throwIfAborted();
+				throwIfAborted(signal);
 				// Create parent directories if needed.
 				await ops.mkdir(dir);
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				// Write the file contents.
 				await ops.writeFile(absolutePath, content);
-				throwIfAborted();
+				throwIfAborted(signal);
 
 				return {
 					content: [{ type: "text", text: `Successfully wrote to ${path}` }],

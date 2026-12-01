@@ -1,4 +1,5 @@
 import type { ProviderEnv } from "../types.ts";
+import { errorMessage } from "./error.ts";
 import { getProviderEnvValue } from "./provider-env.ts";
 
 const DEFAULT_PROXY_PORTS: Record<string, number> = {
@@ -148,9 +149,7 @@ export function resolveHttpProxyUrlForTarget(targetUrl: string | URL, env?: Prov
 	try {
 		proxyUrl = new URL(proxy);
 	} catch (error) {
-		throw new Error(
-			`Invalid proxy URL ${JSON.stringify(proxy)}: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		throw new Error(`Invalid proxy URL ${JSON.stringify(proxy)}: ${errorMessage(error)}`);
 	}
 
 	if (proxyUrl.protocol !== "http:" && proxyUrl.protocol !== "https:") {

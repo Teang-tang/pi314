@@ -378,31 +378,81 @@ function isTurnStartMessage(message: AgentMessage): boolean {
 	return false;
 }
 
-function isTurnStartEntry(entry: SessionEntry): boolean {
-	if (entry.type === "compaction") {
-		return false;
-	}
-	return sessionEntryToContextMessages(entry).some(isTurnStartMessage);
+/**
+ * 切点算法的条目视图：真实 session 条目与 projected 条目字段不同，
+ * 但「哪些条目可切、哪些消息计入 token、在哪里找 turn start」的逻辑相同。
+ */
+interface CutPointView<E> {
+	messagesOf(entry: E): AgentMessage[];
+	isCompaction(entry: E): boolean;
+	isTurnStart(entry: E): boolean;
+	findTurnStartIndex(entries: E[], entryIndex: number, startIndex: number): number;
+	/** 预算耗尽后允许按视图语义修正切点。 */
+	adjustExceededCutIndex?(cutIndex: number, entries: E[], endIndex: number): number;
 }
 
 /**
- * Find valid cut points: indices of context-visible user-like or assistant messages.
- * Never cut at tool results (they must follow their tool call).
- * When we cut at an assistant message with tool calls, its tool results follow it
- * and will be kept.
+ * 通用切点算法：从最新往回累加 token，达到预算后切在最近的有效切点；
+ * 然后向前吸收不影响上下文的元数据条目，并判断是否切断了一个 turn。
+ *
+ * 只考虑 `[startIndex, endIndex)` 区间。
  */
-function findValidCutPoints(entries: SessionEntry[], startIndex: number, endIndex: number): number[] {
+function findCutPointFor<E>(
+	entries: E[],
+	startIndex: number,
+	endIndex: number,
+	keepRecentTokens: number,
+	view: CutPointView<E>,
+): CutPointResult {
 	const cutPoints: number[] = [];
 	for (let i = startIndex; i < endIndex; i++) {
 		const entry = entries[i];
-		if (entry.type === "compaction") {
-			continue;
-		}
-		if (sessionEntryToContextMessages(entry).some(isCutPointMessage)) {
-			cutPoints.push(i);
+		if (view.isCompaction(entry)) continue;
+		if (view.messagesOf(entry).some(isCutPointMessage)) cutPoints.push(i);
+	}
+
+	if (cutPoints.length === 0) {
+		return { firstKeptEntryIndex: startIndex, turnStartIndex: -1, isSplitTurn: false };
+	}
+
+	let accumulatedTokens = 0;
+	let cutIndex = cutPoints[0]; // Default: keep from first message (not header)
+
+	for (let i = endIndex - 1; i >= startIndex; i--) {
+		const messageTokens = view.messagesOf(entries[i]).reduce((sum, message) => sum + estimateTokens(message), 0);
+		if (messageTokens === 0) continue;
+		accumulatedTokens += messageTokens;
+
+		if (accumulatedTokens >= keepRecentTokens) {
+			// Prefer the closest valid cut point at or after this entry. If trailing
+			// tool results exceed the budget by themselves, keep their preceding
+			// assistant tool call instead of falling back to the first message.
+			cutIndex = cutPoints.find((candidate) => candidate >= i) ?? cutPoints[cutPoints.length - 1];
+			cutIndex = view.adjustExceededCutIndex?.(cutIndex, entries, endIndex) ?? cutIndex;
+			break;
 		}
 	}
-	return cutPoints;
+
+	// Scan backwards from cutIndex to include adjacent metadata entries that do not affect context.
+	while (cutIndex > startIndex) {
+		const prevEntry = entries[cutIndex - 1];
+		if (view.isCompaction(prevEntry) || view.messagesOf(prevEntry).length > 0) break;
+		cutIndex--;
+	}
+
+	const startsTurn = view.isTurnStart(entries[cutIndex]);
+	const turnStartIndex = startsTurn ? -1 : view.findTurnStartIndex(entries, cutIndex, startIndex);
+
+	return {
+		firstKeptEntryIndex: cutIndex,
+		turnStartIndex,
+		isSplitTurn: !startsTurn && turnStartIndex !== -1,
+	};
+}
+
+function isTurnStartEntry(entry: SessionEntry): boolean {
+	if (entry.type === "compaction") return false;
+	return sessionEntryToContextMessages(entry).some(isTurnStartMessage);
 }
 
 /**
@@ -411,9 +461,7 @@ function findValidCutPoints(entries: SessionEntry[], startIndex: number, endInde
  */
 export function findTurnStartIndex(entries: SessionEntry[], entryIndex: number, startIndex: number): number {
 	for (let i = entryIndex; i >= startIndex; i--) {
-		if (isTurnStartEntry(entries[i])) {
-			return i;
-		}
+		if (isTurnStartEntry(entries[i])) return i;
 	}
 	return -1;
 }
@@ -426,6 +474,13 @@ export interface CutPointResult {
 	/** Whether this cut splits a turn (cut point is not a user message) */
 	isSplitTurn: boolean;
 }
+
+const SESSION_CUT_POINT_VIEW: CutPointView<SessionEntry> = {
+	messagesOf: (entry) => sessionEntryToContextMessages(entry),
+	isCompaction: (entry) => entry.type === "compaction",
+	isTurnStart: isTurnStartEntry,
+	findTurnStartIndex,
+};
 
 /**
  * Find the cut point in session entries that keeps approximately `keepRecentTokens`.
@@ -449,55 +504,7 @@ export function findCutPoint(
 	endIndex: number,
 	keepRecentTokens: number,
 ): CutPointResult {
-	const cutPoints = findValidCutPoints(entries, startIndex, endIndex);
-
-	if (cutPoints.length === 0) {
-		return { firstKeptEntryIndex: startIndex, turnStartIndex: -1, isSplitTurn: false };
-	}
-
-	// Walk backwards from newest, accumulating estimated message sizes
-	let accumulatedTokens = 0;
-	let cutIndex = cutPoints[0]; // Default: keep from first message (not header)
-
-	for (let i = endIndex - 1; i >= startIndex; i--) {
-		const entry = entries[i];
-		const messageTokens = sessionEntryToContextMessages(entry).reduce(
-			(sum, message) => sum + estimateTokens(message),
-			0,
-		);
-		if (messageTokens === 0) continue;
-		accumulatedTokens += messageTokens;
-
-		// Check if we've exceeded the budget
-		if (accumulatedTokens >= keepRecentTokens) {
-			// Prefer the closest valid cut point at or after this entry. If trailing
-			// tool results exceed the budget by themselves, keep their preceding
-			// assistant tool call instead of falling back to the first message.
-			cutIndex = cutPoints.find((candidate) => candidate >= i) ?? cutPoints[cutPoints.length - 1];
-			break;
-		}
-	}
-
-	// Scan backwards from cutIndex to include adjacent metadata entries that do not affect context.
-	while (cutIndex > startIndex) {
-		const prevEntry = entries[cutIndex - 1];
-		// Stop at compaction boundaries or context-visible entries.
-		if (prevEntry.type === "compaction" || sessionEntryToContextMessages(prevEntry).length > 0) {
-			break;
-		}
-		cutIndex--;
-	}
-
-	// Determine if this is a split turn
-	const cutEntry = entries[cutIndex];
-	const startsTurn = isTurnStartEntry(cutEntry);
-	const turnStartIndex = startsTurn ? -1 : findTurnStartIndex(entries, cutIndex, startIndex);
-
-	return {
-		firstKeptEntryIndex: cutIndex,
-		turnStartIndex,
-		isSplitTurn: !startsTurn && turnStartIndex !== -1,
-	};
+	return findCutPointFor(entries, startIndex, endIndex, keepRecentTokens, SESSION_CUT_POINT_VIEW);
 }
 
 // ============================================================================
@@ -779,45 +786,12 @@ function isProjectedTurnStart(entry: ProjectedSessionEntry): boolean {
 	return entry.messages.some(isTurnStartMessage);
 }
 
-function findProjectedTurnStartIndex(entries: ProjectedSessionEntry[], entryIndex: number, startIndex: number): number {
-	for (let i = entryIndex; i >= startIndex; i--) {
-		if (isProjectedTurnStart(entries[i])) return i;
-	}
-	return -1;
-}
-
-function findProjectedCutPoint(
-	entries: ProjectedSessionEntry[],
-	startIndex: number,
-	endIndex: number,
-	keepRecentTokens: number,
-): CutPointResult {
-	const cutPoints: number[] = [];
-	for (let i = startIndex; i < endIndex; i++) {
-		const entry = entries[i];
-		if (entry.sourceEntry.type !== "compaction" && entry.messages.some(isCutPointMessage)) cutPoints.push(i);
-	}
-	if (cutPoints.length === 0) {
-		return { firstKeptEntryIndex: startIndex, turnStartIndex: -1, isSplitTurn: false };
-	}
-
-	let accumulatedTokens = 0;
-	let exceededBudget = false;
-	let cutIndex = cutPoints[0];
-	for (let i = endIndex - 1; i >= startIndex; i--) {
-		const messageTokens = entries[i].messages.reduce((sum, message) => sum + estimateTokens(message), 0);
-		if (messageTokens === 0) continue;
-		accumulatedTokens += messageTokens;
-		if (accumulatedTokens >= keepRecentTokens) {
-			exceededBudget = true;
-			cutIndex = cutPoints.find((candidate) => candidate >= i) ?? cutPoints[cutPoints.length - 1];
-			break;
-		}
-	}
-
-	// A recovery attempt and its omission edits are context-invisible after the last
-	// visible input. Advance only for a closed suffix containing an omitted assistant
-	// attempt; arbitrary metadata must not move the cut past unsent input.
+/**
+ * A recovery attempt and its omission edits are context-invisible after the last
+ * visible input. Advance only for a closed suffix containing an omitted assistant
+ * attempt; arbitrary metadata must not move the cut past unsent input.
+ */
+function adjustProjectedCutIndex(cutIndex: number, entries: ProjectedSessionEntry[], endIndex: number): number {
 	const suffix = entries.slice(cutIndex + 1, endIndex);
 	const isIntrinsicallyVisible = (entry: ProjectedSessionEntry): boolean =>
 		entry.sourceEntry.type !== "context_edit" && sessionEntryToContextMessages(entry.sourceEntry).length > 0;
@@ -831,7 +805,6 @@ function findProjectedCutPoint(
 			!omittedSuffixIds.has(entry.sourceEntry.targetId),
 	);
 	const isRecoveryOmissionSuffix =
-		exceededBudget &&
 		!hasExternalReplacement &&
 		suffix.some(
 			(entry) =>
@@ -840,20 +813,29 @@ function findProjectedCutPoint(
 		suffix.every(
 			(entry) => entry.sourceEntry.type !== "compaction" && (!isIntrinsicallyVisible(entry) || isOmitted(entry)),
 		);
-	if (isRecoveryOmissionSuffix) cutIndex++;
+	return isRecoveryOmissionSuffix ? cutIndex + 1 : cutIndex;
+}
 
-	while (cutIndex > startIndex) {
-		const previous = entries[cutIndex - 1];
-		if (previous.sourceEntry.type === "compaction" || previous.messages.length > 0) break;
-		cutIndex--;
-	}
-	const startsTurn = isProjectedTurnStart(entries[cutIndex]);
-	const turnStartIndex = startsTurn ? -1 : findProjectedTurnStartIndex(entries, cutIndex, startIndex);
-	return {
-		firstKeptEntryIndex: cutIndex,
-		turnStartIndex,
-		isSplitTurn: !startsTurn && turnStartIndex !== -1,
-	};
+const PROJECTED_CUT_POINT_VIEW: CutPointView<ProjectedSessionEntry> = {
+	messagesOf: (entry) => entry.messages,
+	isCompaction: (entry) => entry.sourceEntry.type === "compaction",
+	isTurnStart: isProjectedTurnStart,
+	findTurnStartIndex: (entries, entryIndex, startIndex) => {
+		for (let i = entryIndex; i >= startIndex; i--) {
+			if (isProjectedTurnStart(entries[i])) return i;
+		}
+		return -1;
+	},
+	adjustExceededCutIndex: (cutIndex, entries, endIndex) => adjustProjectedCutIndex(cutIndex, entries, endIndex),
+};
+
+function findProjectedCutPoint(
+	entries: ProjectedSessionEntry[],
+	startIndex: number,
+	endIndex: number,
+	keepRecentTokens: number,
+): CutPointResult {
+	return findCutPointFor(entries, startIndex, endIndex, keepRecentTokens, PROJECTED_CUT_POINT_VIEW);
 }
 
 export function prepareCompaction(

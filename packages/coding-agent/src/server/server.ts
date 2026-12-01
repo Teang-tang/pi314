@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { Model } from "@earendil-works/pi-ai";
+import { errorMessage, type Model, sumUsage } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../config.ts";
 import type { AgentSession } from "../core/agent-session.ts";
 import { checkBudget } from "../core/cost/usage-ledger.ts";
@@ -274,20 +274,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 			try {
 				await run;
 				const added = entry.session.messages.slice(before);
-				const usage = added.reduce(
-					(acc, message) =>
-						message.role === "assistant"
-							? {
-									tokens: acc.tokens + message.usage.totalTokens,
-									cost: acc.cost + message.usage.cost.total,
-								}
-							: acc,
-					{ tokens: 0, cost: 0 },
-				);
-				writeSse(res, "done", usage);
+				const usage = sumUsage(added.flatMap((message) => (message.role === "assistant" ? [message.usage] : [])));
+				writeSse(res, "done", { tokens: usage.totalTokens, cost: usage.cost.total });
 			} catch (error) {
 				counters.errors++;
-				writeSse(res, "error", { message: error instanceof Error ? error.message : String(error) });
+				writeSse(res, "error", { message: errorMessage(error) });
 			} finally {
 				finished = true;
 				res.off("close", abortOnClose);
@@ -320,7 +311,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 		handle(req, res).catch((error: unknown) => {
 			counters.errors++;
 			if (!res.headersSent) {
-				writeJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+				writeJson(res, 500, { error: errorMessage(error) });
 			} else {
 				res.end();
 			}

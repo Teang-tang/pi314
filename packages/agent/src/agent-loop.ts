@@ -7,6 +7,7 @@ import {
 	type AssistantMessage,
 	type ClientIdentity,
 	EventStream,
+	errorMessage,
 	getCurrentTools,
 	getToolStateChanges,
 	mergeClientIdentity,
@@ -786,7 +787,7 @@ async function prepareToolCall(
 	} catch (error) {
 		return {
 			kind: "immediate",
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
+			result: createErrorToolResult(errorMessage(error)),
 			isError: true,
 		};
 	}
@@ -864,7 +865,7 @@ async function executePreparedToolCall(
 		acceptingUpdates = false;
 		await Promise.all(updateEvents);
 		return {
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
+			result: createErrorToolResult(errorMessage(error)),
 			isError: true,
 			durationMs,
 		};
@@ -913,7 +914,7 @@ async function finalizeExecutedToolCall(
 				isError = afterResult.isError ?? isError;
 			}
 		} catch (error) {
-			result = createErrorToolResult(error instanceof Error ? error.message : String(error));
+			result = createErrorToolResult(errorMessage(error));
 			isError = true;
 		}
 	}

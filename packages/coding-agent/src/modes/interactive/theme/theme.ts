@@ -44,6 +44,7 @@ export { SYSTEM_THEME_NAME } from "./system-theme.ts";
 // Types & Schema
 // ============================================================================
 
+import { errorMessage } from "@earendil-works/pi-ai";
 /** The schema that validates this shape lives in `theme-schema.ts`; importing the type is free. */
 import type { ThemeColorValue as ColorValue, ValidatedThemeJson as ThemeJson } from "./theme-schema.ts";
 
@@ -718,7 +719,7 @@ export function setTheme(name: string, enableWatcher: boolean = false): { succes
 		// Don't start watcher for fallback theme
 		return {
 			success: false,
-			error: error instanceof Error ? error.message : String(error),
+			error: errorMessage(error),
 		};
 	}
 }

@@ -1,3 +1,4 @@
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 export type LlamaModelStatus = "unloaded" | "loading" | "loaded" | "downloading" | "sleeping";
 
 export interface LlamaModelInfo {
@@ -162,7 +163,7 @@ function connectionErrorDetail(error: unknown): string {
 	const cause = error instanceof Error ? error.cause : undefined;
 	if (cause instanceof Error && cause.message) return cause.message;
 	if (cause && typeof cause === "object" && "code" in cause && typeof cause.code === "string") return cause.code;
-	return error instanceof Error ? error.message : String(error);
+	return describeError(error);
 }
 
 export class LlamaClient {

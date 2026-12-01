@@ -3,6 +3,7 @@ import { constants } from "fs";
 import { access as fsAccess, open as fsOpen, readFile as fsReadFile } from "fs/promises";
 import { type Static, Type } from "typebox";
 import { TextDecoder } from "util";
+import { throwIfAborted } from "../../utils/abort.ts";
 import { processImage } from "../../utils/image-process.ts";
 import { detectSupportedImageMimeTypeFromFile } from "../../utils/mime.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
@@ -212,7 +213,7 @@ async function selectLinesFromStream(
 
 	for await (const chunk of chunks) {
 		// Leaving the loop closes the stream.
-		if (signal?.aborted) throw new Error("Operation aborted");
+		throwIfAborted(signal);
 		select(decoder.decode(chunk, { stream: true }));
 	}
 	select(decoder.decode());

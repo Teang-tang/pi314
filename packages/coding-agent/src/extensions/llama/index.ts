@@ -1,3 +1,4 @@
+import { errorMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../core/extensions/types.ts";
 import { formatBytes, LlamaClient, type LlamaModelInfo, normalizeLlamaServerUrl } from "./client.ts";
 import { findHuggingFaceToken, HuggingFaceClient } from "./huggingface.ts";
@@ -16,7 +17,7 @@ function isConnectionError(error: unknown): boolean {
 
 function connectionErrorMessage(error: unknown): string {
 	if (isConnectionError(error)) return "Could not connect to the server.";
-	return error instanceof Error ? error.message : String(error);
+	return errorMessage(error);
 }
 
 function parseHuggingFaceModel(value: string): { repository: string; quantization?: string } {
@@ -221,7 +222,7 @@ export default function llamaExtension(pi: ExtensionAPI): void {
 					if (!refreshed) return;
 					catalog = refreshed;
 					if (actionError && !isConnectionError(actionError)) {
-						ctx.ui.notify(actionError instanceof Error ? actionError.message : String(actionError), "error");
+						ctx.ui.notify(errorMessage(actionError), "error");
 					}
 				}
 			});

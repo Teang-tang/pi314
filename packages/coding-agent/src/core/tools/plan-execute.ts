@@ -22,7 +22,14 @@ import {
 	runToolCall,
 	type StreamFn,
 } from "@earendil-works/pi-agent-core";
-import { type AssistantMessage, contentText, type Model, type Usage } from "@earendil-works/pi-ai";
+import {
+	type AssistantMessage,
+	addUsage,
+	contentText,
+	emptyUsage,
+	type Model,
+	type Usage,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { recordUsage } from "../cost/usage-ledger.ts";
 import type { ToolDefinition } from "../extensions/types.ts";
@@ -138,28 +145,6 @@ export interface PlanExecuteDetails {
 	usage: Usage;
 }
 
-const EMPTY_USAGE: Usage = {
-	input: 0,
-	output: 0,
-	cacheRead: 0,
-	cacheWrite: 0,
-	totalTokens: 0,
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-};
-
-function addUsage(total: Usage, usage: Usage): void {
-	total.input += usage.input;
-	total.output += usage.output;
-	total.cacheRead += usage.cacheRead;
-	total.cacheWrite += usage.cacheWrite;
-	total.totalTokens += usage.totalTokens;
-	total.cost.input += usage.cost.input;
-	total.cost.output += usage.cost.output;
-	total.cost.cacheRead += usage.cost.cacheRead;
-	total.cost.cacheWrite += usage.cost.cacheWrite;
-	total.cost.total += usage.cost.total;
-}
-
 /** 从规划器输出里抽出 JSON 计划；非法输出返回 undefined。 */
 export function parsePlanResponse(text: string): PlanStep[] | undefined {
 	const match = /\{[\s\S]*\}/.exec(text);
@@ -232,7 +217,7 @@ export function createPlanExecuteToolDefinition(
 		api: "unknown",
 		provider: "unknown",
 		model: "verifier",
-		usage: structuredClone(EMPTY_USAGE),
+		usage: emptyUsage(),
 		stopReason: "stop",
 		timestamp: Date.now(),
 	};
@@ -297,7 +282,7 @@ export function createPlanExecuteToolDefinition(
 			const model = params.model ? options.resolveModel(params.model) : options.parentModel();
 			if (!model) throw new Error(`无法解析模型：${params.model}。格式 provider/model。`);
 
-			const usage: Usage = structuredClone(EMPTY_USAGE);
+			const usage: Usage = emptyUsage();
 			const sessionId = options.getSessionId();
 			const completedTitles: string[] = [];
 			const completedNotes: string[] = [];

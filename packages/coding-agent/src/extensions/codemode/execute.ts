@@ -14,6 +14,7 @@ import type {
 	TextContent,
 	Usage,
 } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import {
 	type CodemodeOutputItem,
 	type CodemodeResult,
@@ -394,7 +395,7 @@ async function spillOutput(text: string): Promise<{ path: string } | { error: st
 	try {
 		return { path: await writeOutputFile("pi-codemode", ".txt", text) };
 	} catch (error) {
-		return { error: error instanceof Error ? error.message : String(error) };
+		return { error: errorMessage(error) };
 	}
 }
 
@@ -424,7 +425,7 @@ async function saveImages(items: (TextContent | ImageContent)[]): Promise<(TextC
 			const path = await writeOutputFile("pi-codemode", extension, bytes);
 			return `[Image saved to ${path} (${kind})]`;
 		} catch (error) {
-			return `[Image (${kind}) could not be saved: ${error instanceof Error ? error.message : String(error)}]`;
+			return `[Image (${kind}) could not be saved: ${errorMessage(error)}]`;
 		}
 	};
 	const result = await Promise.all(

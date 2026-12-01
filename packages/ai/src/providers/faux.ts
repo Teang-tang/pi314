@@ -18,6 +18,7 @@ import type {
 	TranscriptContext,
 	Usage,
 } from "../types.ts";
+import { errorMessage } from "../utils/error.ts";
 import { createAssistantMessageEventStream } from "../utils/event-stream.ts";
 import { ToolCallArgumentsStream } from "../utils/streaming-json.ts";
 import { getSystemMessageText } from "../utils/text.ts";
@@ -333,7 +334,7 @@ function createErrorMessage(error: unknown, api: string, provider: string, model
 		model: modelId,
 		usage: DEFAULT_USAGE,
 		stopReason: "error",
-		errorMessage: error instanceof Error ? error.message : String(error),
+		errorMessage: errorMessage(error),
 		timestamp: Date.now(),
 	};
 }

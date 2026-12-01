@@ -12,6 +12,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "../core/model-runtime.ts";
 import { validateSessionFile } from "../eval/replay.ts";
 import { compareRuns, formatReport, runEval, summarize } from "../eval/runner.ts";
@@ -171,6 +172,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-	console.error(error instanceof Error ? error.message : String(error));
+	console.error(errorMessage(error));
 	process.exitCode = 1;
 });

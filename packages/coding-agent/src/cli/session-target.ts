@@ -5,6 +5,7 @@
  */
 
 import { createInterface } from "node:readline";
+import { errorMessage } from "@earendil-works/pi-ai";
 import chalk from "chalk";
 import { ENV_SESSION_DIR, expandTildePath } from "../config.ts";
 import { assertValidSessionId, SessionManager } from "../core/session-manager.ts";
@@ -114,7 +115,7 @@ export function validateSessionIdFlags(parsed: Args): void {
 	try {
 		assertValidSessionId(parsed.sessionId);
 	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		console.error(chalk.red(`Error: ${message}`));
 		process.exit(1);
 	}
@@ -124,7 +125,7 @@ function openSessionOrExit(path: string, sessionDir?: string): SessionManager {
 	try {
 		return SessionManager.open(path, sessionDir);
 	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		console.error(chalk.red(`Error: ${message}`));
 		process.exit(1);
 	}
@@ -139,7 +140,7 @@ export function forkSessionOrExit(
 	try {
 		return SessionManager.forkFrom(sourcePath, cwd, sessionDir, { id: sessionId });
 	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		console.error(chalk.red(`Error: ${message}`));
 		process.exit(1);
 	}

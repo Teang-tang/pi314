@@ -6,7 +6,7 @@
 
 import { createReadStream, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { contentText, type ImageContent, normalizeContext } from "@earendil-works/pi-ai";
+import { contentText, errorMessage, type ImageContent, normalizeContext } from "@earendil-works/pi-ai";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { checkBudget, formatBudgetStatus } from "../../core/cost/usage-ledger.ts";
@@ -371,7 +371,7 @@ export async function startFeishuGateway(config: FeishuGatewayConfig): Promise<R
 				);
 				bridge.submit(message.chat_id, async () => ({ text: transcript, voice: true }));
 			} catch (error) {
-				const reason = error instanceof Error ? error.message : String(error);
+				const reason = errorMessage(error);
 				void sendText(
 					message.chat_id,
 					`语音转写失败：${reason}\n可以直接发文字；本机安装 ffmpeg 后会自动转码重试。`,

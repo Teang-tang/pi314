@@ -29,11 +29,13 @@
  * with `codemode` exposure connects. A project value overrides the global one.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { isMcpServerOverride, mcpNamespace } from "@earendil-works/pi-mcp";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { type McpExposure, type McpServerConfig, validateMcpServerConfig } from "../../core/mcp-servers.ts";
+import { atomicWriteFileSync } from "../../utils/atomic-write.ts";
 import { stripBom } from "../../utils/text.ts";
 
 export type {
@@ -87,7 +89,7 @@ function readConfigFile(path: string, scope: "global" | "project", state: McpCon
 	try {
 		parsed = JSON.parse(stripBom(readFileSync(path, "utf8")));
 	} catch (error) {
-		errors.push(`${path}: ${error instanceof Error ? error.message : String(error)}`);
+		errors.push(`${path}: ${errorMessage(error)}`);
 		return;
 	}
 	if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {
@@ -230,5 +232,5 @@ function editMcpServers(
 	if (!edit(servers, parsed)) return;
 	const indent = (text && /^([ \t]+)\S/m.exec(text)?.[1]) || "  ";
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(parsed, null, indent)}\n`);
+	atomicWriteFileSync(path, `${JSON.stringify(parsed, null, indent)}\n`);
 }

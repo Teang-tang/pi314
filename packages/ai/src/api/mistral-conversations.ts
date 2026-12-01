@@ -20,6 +20,7 @@ import { shortHash } from "../utils/hash.ts";
 import { headersToRecord } from "../utils/headers.ts";
 import { getIdentityHeaders } from "../utils/identity.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
+import { SSE_DONE, sseData } from "../utils/sse.ts";
 import { ToolCallArgumentsStream } from "../utils/streaming-json.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
 import { getCurrentTools, resolveTranscript } from "../utils/transcript.ts";
@@ -500,14 +501,9 @@ function findMistralEventBoundary(buffer: string): { index: number; length: numb
 }
 
 function parseMistralEvent(raw: string): MistralCompletionEvent | typeof MISTRAL_STREAM_DONE | undefined {
-	const data = raw
-		.split(/\r\n|\r|\n/u)
-		.filter((line) => line.startsWith("data:"))
-		.map((line) => line.slice(5).trimStart())
-		.join("\n")
-		.trim();
+	const data = sseData(raw);
 	if (!data) return undefined;
-	if (data === "[DONE]") return MISTRAL_STREAM_DONE;
+	if (data === SSE_DONE) return MISTRAL_STREAM_DONE;
 
 	const parsed: unknown = JSON.parse(data);
 	if (!isMistralRecord(parsed) || !Array.isArray(parsed.choices)) {

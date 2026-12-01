@@ -1,3 +1,4 @@
+import { errorMessage } from "@earendil-works/pi-ai";
 import {
 	type Component,
 	Container,
@@ -238,7 +239,7 @@ class HuggingFaceSearch extends Container implements Focusable {
 		} catch (error) {
 			if (this.closed || request.signal.aborted || this.query !== query) return;
 			this.results = [];
-			this.status = error instanceof Error ? error.message : String(error);
+			this.status = errorMessage(error);
 			this.filterResults();
 		} finally {
 			if (this.request === request) this.request = undefined;
@@ -514,7 +515,7 @@ export async function showLlamaUi(ctx: ExtensionCommandContext, run: (ui: LlamaU
 		void run(view).then(
 			() => done(),
 			(error: unknown) => {
-				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+				ctx.ui.notify(errorMessage(error), "error");
 				done();
 			},
 		);

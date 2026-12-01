@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { errorMessage as describeError } from "@earendil-works/pi-ai";
 import {
 	type AuthProvider,
 	type CallToolResult,
@@ -65,7 +66,7 @@ export type McpTransportFactory = (
 ) => McpTransport;
 
 function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+	return describeError(error);
 }
 
 /** Network failures and overloaded or restarting servers, which are worth another attempt. */

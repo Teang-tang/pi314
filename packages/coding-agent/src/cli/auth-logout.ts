@@ -1,4 +1,5 @@
 import type { CredentialInfo } from "@earendil-works/pi-ai";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { replaceControlCharacters } from "@earendil-works/pi-tui";
 import { APP_NAME } from "../config.ts";
 import { CredentialSynchronizationError, type ModelRuntime } from "../core/model-runtime.ts";
@@ -30,7 +31,7 @@ export async function runAuthLogout(args: string[], options: AuthLogoutOptions):
 	try {
 		stored = await modelRuntime.listCredentials({ signal });
 	} catch (error: unknown) {
-		terminal.error(`Could not read stored credentials: ${error instanceof Error ? error.message : String(error)}`);
+		terminal.error(`Could not read stored credentials: ${errorMessage(error)}`);
 		return 1;
 	}
 	const provider = findMatchingProviders(modelRuntime.getProviders(), providerRef)[0];
@@ -53,7 +54,7 @@ export async function runAuthLogout(args: string[], options: AuthLogoutOptions):
 	try {
 		await modelRuntime.logout(credential.providerId, { signal });
 	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		if (error instanceof CredentialSynchronizationError) {
 			terminal.error(
 				`Credentials removed for ${providerName}, but local model state could not be synchronized: ${message}`,

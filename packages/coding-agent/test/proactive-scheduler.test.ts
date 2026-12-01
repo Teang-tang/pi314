@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorMessage } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProactiveScheduler } from "../src/extensions/proactive/scheduler.ts";
 import type { ProactiveJob } from "../src/extensions/proactive/store.ts";
@@ -100,7 +101,7 @@ describe("ProactiveScheduler", () => {
 				fired.push(j.id);
 			},
 			onError: (error) => {
-				errors.push(error instanceof Error ? error.message : String(error));
+				errors.push(errorMessage(error));
 			},
 		});
 
