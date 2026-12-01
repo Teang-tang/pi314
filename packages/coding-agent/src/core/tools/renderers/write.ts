@@ -7,13 +7,8 @@
  */
 
 import { Container, Text } from "@earendil-works/pi-tui";
-import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
-import {
-	CodeHighlighter,
-	getLanguageFromPath,
-	highlightCode,
-	type Theme,
-} from "../../../modes/interactive/theme/theme.ts";
+import { keyHint } from "../../../theme/keybinding-hints.ts";
+import { CodeHighlighter, getLanguageFromPath, highlightCode, type Theme } from "../../../theme/theme.ts";
 import type { ToolDefinition, ToolRenderResultOptions } from "../../extensions/types.ts";
 import { normalizeDisplayText, renderToolPath, replaceTabs, str } from "../render-utils.ts";
 

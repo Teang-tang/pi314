@@ -55,11 +55,9 @@ export interface Args {
 	diagnostics: Array<{ type: "warning" | "error"; message: string }>;
 }
 
-const VALID_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export { isValidThinkingLevel, VALID_THINKING_LEVELS } from "../core/thinking.ts";
 
-export function isValidThinkingLevel(level: string): level is ThinkingLevel {
-	return VALID_THINKING_LEVELS.includes(level as ThinkingLevel);
-}
+import { isValidThinkingLevel, VALID_THINKING_LEVELS } from "../core/thinking.ts";
 
 export function normalizeSessionName(value: string): string | undefined {
 	const name = value.trim();

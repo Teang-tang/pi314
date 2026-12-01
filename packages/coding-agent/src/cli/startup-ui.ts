@@ -17,7 +17,8 @@ import {
 	FirstTimeSetupComponent,
 	type FirstTimeSetupResult,
 } from "../modes/interactive/components/first-time-setup.ts";
-import { SYSTEM_THEME_NAME } from "../modes/interactive/theme/system-theme.ts";
+import { requestTerminalColors } from "../modes/interactive/theme/theme-controller.ts";
+import { SYSTEM_THEME_NAME } from "../theme/system-theme.ts";
 import {
 	getTerminalTheme,
 	initTheme,
@@ -28,8 +29,7 @@ import {
 	setTerminalColors,
 	setTheme,
 	type Theme,
-} from "../modes/interactive/theme/theme.ts";
-import { requestTerminalColors } from "../modes/interactive/theme/theme-controller.ts";
+} from "../theme/theme.ts";
 import { flushStdout } from "../utils/flush-stdout.ts";
 
 const OFFICIAL_PACKAGE_NAME = "@earendil-works/pi-coding-agent";

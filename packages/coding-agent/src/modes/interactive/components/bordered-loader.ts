@@ -1,7 +1,7 @@
 import { CancellableLoader, Container, Loader, Spacer, Text, type TUI } from "@earendil-works/pi-tui";
-import type { Theme } from "../theme/theme.ts";
+import { keyHint } from "../../../theme/keybinding-hints.ts";
+import type { Theme } from "../../../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
-import { keyHint } from "./keybinding-hints.ts";
 
 /** Loader wrapped with borders for extension UI */
 export class BorderedLoader extends Container {

@@ -10,7 +10,7 @@ import chalk from "chalk";
 import { ENV_SESSION_DIR, expandTildePath } from "../config.ts";
 import { assertValidSessionId, SessionManager } from "../core/session-manager.ts";
 import type { SettingsManager } from "../core/settings-manager.ts";
-import { stopThemeWatcher } from "../modes/interactive/theme/theme.ts";
+import { stopThemeWatcher } from "../theme/theme.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import type { Args } from "./args.ts";
 import { selectSession } from "./session-picker.ts";

@@ -11,13 +11,13 @@ import {
 	TruncatedText,
 	type TUI,
 } from "@earendil-works/pi-tui";
+import { keyHint } from "../../../theme/keybinding-hints.ts";
+import { theme } from "../../../theme/theme.ts";
 import { copyToClipboard } from "../../../utils/clipboard.ts";
 import { openBrowser } from "../../../utils/open-browser.ts";
 import { displayUrl, webUrl } from "../../../utils/web-url.ts";
-import { theme } from "../theme/theme.ts";
 import { AuthUrlComponent } from "./auth-url.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
-import { keyHint } from "./keybinding-hints.ts";
 
 /** `text` as a terminal hyperlink to `url` when that is a web URL, else plain `text`. */
 function webLink(text: string, url: string): string {

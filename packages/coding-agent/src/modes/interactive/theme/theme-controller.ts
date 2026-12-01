@@ -13,7 +13,7 @@ import {
 	setThemeInstance,
 	type TerminalTheme,
 	type Theme,
-} from "./theme.ts";
+} from "../../../theme/theme.ts";
 
 type ThemeResult = { success: boolean; error?: string };
 

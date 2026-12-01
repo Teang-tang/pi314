@@ -11,10 +11,10 @@ import {
 	Spacer,
 	Text,
 } from "@earendil-works/pi-tui";
+import { keyDisplayText } from "../../../theme/keybinding-hints.ts";
+import { theme } from "../../../theme/theme.ts";
 import { getDistinctModelName, getModelSearchText } from "../model-search.ts";
-import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
-import { keyDisplayText } from "./keybinding-hints.ts";
 
 // EnabledIds: null = all enabled (no filter), string[] = explicit ordered list
 type EnabledIds = string[] | null;

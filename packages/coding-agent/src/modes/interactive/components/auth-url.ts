@@ -1,8 +1,8 @@
 import { errorMessage } from "@earendil-works/pi-ai";
 import { Container, hyperlink, Text, type TUI } from "@earendil-works/pi-tui";
+import { keyHint } from "../../../theme/keybinding-hints.ts";
+import { theme } from "../../../theme/theme.ts";
 import { copyToClipboard } from "../../../utils/clipboard.ts";
-import { theme } from "../theme/theme.ts";
-import { keyHint } from "./keybinding-hints.ts";
 
 /**
  * A sign-in URL with a click hint and a copy hint. Hosts call `copy()` when `app.message.copy` is

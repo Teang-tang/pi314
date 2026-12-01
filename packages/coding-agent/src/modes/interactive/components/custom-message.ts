@@ -3,8 +3,8 @@ import type { Component } from "@earendil-works/pi-tui";
 import { Box, Container, Markdown, type MarkdownTheme, Spacer, Text } from "@earendil-works/pi-tui";
 import type { MarkdownTransformer, MessageRenderer } from "../../../core/extensions/types.ts";
 import type { CustomMessage } from "../../../core/messages.ts";
-import { getMarkdownTheme, theme } from "../theme/theme.ts";
-import { keyHint, keyText } from "./keybinding-hints.ts";
+import { keyHint, keyText } from "../../../theme/keybinding-hints.ts";
+import { getMarkdownTheme, theme } from "../../../theme/theme.ts";
 import { createMarkdownTransform } from "./markdown-transform.ts";
 
 /**

@@ -1,5 +1,5 @@
 import { foregroundAnsi, isAppleTerminalSession, rgbColor } from "@earendil-works/pi-tui";
-import { theme } from "../theme/theme.ts";
+import { theme } from "../../../theme/theme.ts";
 
 const CORAL = rgbColor(228, 138, 122);
 const RESET = "\x1b[0m";

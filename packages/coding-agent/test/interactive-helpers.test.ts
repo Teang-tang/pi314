@@ -30,8 +30,8 @@ describe("interactive helpers", () => {
 	});
 
 	it("isUnknownModel 只在三个字段都为 unknown 时为真", () => {
-		expect(isUnknownModel({ provider: "unknown", id: "unknown", api: "unknown" } as never)).toBe(true);
-		expect(isUnknownModel({ provider: "anthropic", id: "unknown", api: "unknown" } as never)).toBe(false);
+		expect(isUnknownModel({ provider: "unknown", id: "unknown", api: "unknown" })).toBe(true);
+		expect(isUnknownModel({ provider: "anthropic", id: "unknown", api: "unknown" })).toBe(false);
 		expect(isUnknownModel(undefined)).toBe(false);
 	});
 

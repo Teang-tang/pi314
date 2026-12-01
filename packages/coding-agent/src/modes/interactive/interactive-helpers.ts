@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import type { Model } from "@earendil-works/pi-ai/compat";
 import { APP_NAME } from "../../config.ts";
 import type { SessionManager } from "../../core/session-manager.ts";
 
@@ -43,7 +42,7 @@ export function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): bool
 	return typeof apiKey === "string" && apiKey.startsWith("sk-ant-oat");
 }
 
-export function isUnknownModel(model: Model<any> | undefined): boolean {
+export function isUnknownModel(model: { provider: string; id: string; api: string } | undefined): boolean {
 	return !!model && model.provider === "unknown" && model.id === "unknown" && model.api === "unknown";
 }
 
