@@ -32,7 +32,7 @@ npm run check:package-install  # 8 个包分别打包并在隔离目录安装
 
 ## 代码约定
 
-- 新增代码不用 `any`；用 tagged union，不要用 `in` 判断类型
+- 新增代码不用 `any`（`biome.json` 的 `noExplicitAny` 目前为 `off`，只表示不拦截存量代码，评审仍以本条为准）；用 tagged union，不要用 `in` 判断类型
 - 不用内联 `import`
 - 改代码前先读完整文件；不要删看起来有意的功能
 - 安全边界相关改动（审批、trust、网关）请在 PR 描述里写明影响面

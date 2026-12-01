@@ -1,4 +1,4 @@
-// Runs the coding agent from source (`npm run dev`): same as pi-test.sh/ps1, but
+// Runs the coding agent from source (`npm run dev`), but
 // as a plain Node wrapper so it works on every platform without a shell script.
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
